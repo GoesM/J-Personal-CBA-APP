@@ -69,6 +69,12 @@ async function syncAppearanceShortcuts() {
 ipcMain.handle("ledger", async (event, method, value) => {
   authorized(event);
   switch (method) {
+    case "openWebLink": {
+      const url = new URL(value);
+      if (!["https:", "http:"].includes(url.protocol))
+        throw Error("无效网页链接");
+      return shell.openExternal(url.href);
+    }
     case "aiInfo":
       return modelService.info();
     case "aiConfigure":
@@ -77,15 +83,27 @@ ipcMain.handle("ledger", async (event, method, value) => {
       return modelService.models();
     case "aiUsage":
       return modelService.usage(value);
-    case "aiHistory": {
-      const scope = JSON.stringify(aiScope()),
-        p = agent.pending;
-      return {
-        scope,
-        history: await agent.history(aiScope()),
-        proposal:
-          p && p.scope === scope ? { id: p.id, changes: p.changes } : null,
-      };
+    case "aiHistory":
+      return agent.view(aiScope(), value?.chatId);
+    case "aiChats":
+    case "aiManageChat": {
+      const scope = aiScope();
+      if (!location.ready || value?.scope !== JSON.stringify(scope))
+        throw Error("当前账本已切换");
+      if (method === "aiChats") return agent.listChats(scope, value.query);
+      if (typeof value.chatId !== "string") throw Error("请先打开聊天记录");
+      return agent.manageChat(scope, value);
+    }
+    case "aiSaveDraft": {
+      await writeQueue;
+      const source = store,
+        scope = aiScope();
+      if (!location.ready || value.scope !== JSON.stringify(scope))
+        throw Error("当前账本已切换");
+      const state = await source.load();
+      if (source !== store || JSON.stringify(aiScope()) !== value.scope)
+        throw Error("当前账本已切换");
+      return agent.saveEdit(scope, state, value);
     }
     case "aiRates": {
       const c = await modelService.config();
@@ -101,6 +119,8 @@ ipcMain.handle("ledger", async (event, method, value) => {
       const currentStore = store;
       const state = await currentStore.load(),
         scope = aiScope();
+      if (store !== currentStore || value.scope !== JSON.stringify(scope))
+        throw Error("当前账本已切换，请重新发送");
       const result = await agent.turn(scope, state, value);
       if (
         store !== currentStore ||
@@ -110,20 +130,31 @@ ipcMain.handle("ledger", async (event, method, value) => {
       return result;
     }
     case "aiDiscard": {
-      if (agent.pending?.id === value) {
-        agent.pending = null;
-        await agent.append(aiScope(), [
-          { role: "assistant", text: "用户已取消草稿。" },
-        ]);
-      }
-      return true;
+      const scope = aiScope();
+      if (typeof value !== "string" && value?.scope !== JSON.stringify(scope))
+        throw Error("当前账本已切换");
+      return agent.discard(scope, value);
     }
     case "aiApply": {
       if (!location.ready) throw Error("账本尚未打开");
-      writeQueue = writeQueue
-        .catch(() => {})
-        .then(() => agent.apply(aiScope(), store, value));
-      return writeQueue;
+      // An invalid selection must reach the caller without blocking their next correction.
+      const operation = writeQueue.then(async () => {
+        try {
+          const scope = aiScope();
+          if (
+            value?.scope !== undefined &&
+            value.scope !== JSON.stringify(scope)
+          )
+            throw Error("当前账本已切换");
+          return { state: await agent.apply(scope, store, value) };
+        } catch (error) {
+          return { error };
+        }
+      });
+      writeQueue = operation;
+      const { state, error } = await operation;
+      if (error) throw error;
+      return state;
     }
     case "getAppearance":
       return appearance.type;
@@ -307,13 +338,13 @@ async function smokeCheck() {
       console.log("SMOKE_APPEARANCE ENFJ persisted through IPC");
       const aiOk = await window.webContents.executeJavaScript(`(async()=>{
         const q=s=>document.querySelector(s);
-        q('#assistant-open').click();
+        q('#ai-toggle').click();
         for(let i=0;i<40 && (q('#ai-config').hidden||q('#ai-save').disabled);i++)await new Promise(r=>setTimeout(r,25));
         if(q('#ai-config').hidden)return false;
         q('[data-mode="usage"]').click();
         for(let i=0;i<40 && !q('#ai-usage-result').textContent;i++)await new Promise(r=>setTimeout(r,25));
-        const ok=q('#assistant-drawer').open && q('#ai-usage-result').textContent.includes("0 次调用") && q('#ledger-cash-in').textContent.includes("0.00");
-        q('#assistant-drawer').close();return ok;
+        const ok=!q('#assistant-drawer').hidden && typeof markdownit === "function" && q('#ai-usage-result').textContent.includes("0 次调用") && q('#ledger-cash-in').textContent.includes("0.00");
+        q('#ai-hide').click();return ok && q('#assistant-drawer').hidden;
       })()`);
       if (!aiOk) throw Error("智能体设置或用量面板启动异常");
       console.log("SMOKE_AI model settings and usage through IPC");

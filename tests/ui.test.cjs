@@ -826,6 +826,7 @@ test("类别自动染色、现金流、今日余额与分组常用方设置", as
     onBeforeClose: () => {},
   };
   w.eval(accountingScript);
+  w.eval(fs.readFileSync(path.join(__dirname, "../src/annual-trend.js"), "utf8"));
   w.eval(script);
   await tick();
   const $ = (s) => w.document.querySelector(s);
@@ -927,6 +928,106 @@ test("类别自动染色、现金流、今日余额与分组常用方设置", as
     await tick();
     assert.match($("#reimbursement-suggestions").innerHTML, /新单位/);
     assert(!$("#credit-suggestions").innerHTML.includes("新单位"));
+  } finally {
+    w.close();
+  }
+});
+
+test("共编草稿复用记账表单，部分字段、信用付款、关联与取消均留在草稿中", async () => {
+  const dom = new JSDOM(html, {
+    url: "https://ledger.test",
+    runScripts: "outside-only",
+  });
+  const w = dom.window,
+    q = (selector) => w.document.querySelector(selector);
+  const edit = (
+    entry,
+    changes = [],
+    onSave = (next) => {
+      result = structuredClone(next);
+    },
+  ) => w.ledgerAgentView.editDraft(entry, { changes, onSave });
+  const input = (selector, value) => {
+    const field = q(selector);
+    field.value = value;
+    field.dispatchEvent(new w.Event("input", { bubbles: true }));
+    field.dispatchEvent(new w.Event("change", { bubbles: true }));
+  };
+  const submit = () => q("#entry-form button[type=submit]").click();
+  let result;
+  try {
+    w.structuredClone = structuredClone;
+    w.scrollTo = () => {};
+    w.eval(accountingScript);
+    w.eval(script);
+    await tick();
+    edit({ id: "row" });
+    assert.equal(q("#entry-date").value, "");
+    assert.equal(q("#entry-type").value, "");
+    assert.equal(q("#entry-category").value, "");
+    input("#entry-description", "聚餐");
+    submit();
+    await tick();
+    assert.deepEqual(result, { id: "row", description: "聚餐" });
+    edit(result);
+    q('[data-entry-type="expense"]').click();
+    input("#entry-category", "food");
+    input("#entry-date", "2026-12-01");
+    q('[data-add-special="lent"]').click();
+    input('[data-special-field="party"]', "A");
+    submit();
+    await tick();
+    assert(!("amount" in result) && !("amount" in result.special[0]));
+    edit(result);
+    input("#entry-amount", "80");
+    input('[data-special-field="amount"]', "30");
+    q("#entry-credit-enabled").click();
+    input("#entry-credit-party", "月付");
+    submit();
+    await tick();
+    assert.equal(result.amount, 80);
+    assert.deepEqual(result.credit, { party: "月付", amount: 80 });
+    assert.equal(result.special[0].amount, 30);
+    const origin = result;
+    edit(
+      {
+        id: "repayment",
+        date: "2026-12-02",
+        amount: 72,
+        description: "还月付",
+        type: "expense",
+        categoryId: "food",
+      },
+      [{ after: origin }],
+    );
+    q('[data-add-special="repaid"]').click();
+    input('[data-special-field="targetId"]', "row:credit");
+    q("[data-close-balance]").click();
+    submit();
+    await tick();
+    assert.equal(result.special[0].targetId, "row:credit");
+    assert.equal(result.special[0].amount, 72);
+    assert.equal(result.special[0].principal, 80);
+    assert.equal(result.special[0].party, "月付");
+    const savedResult = result;
+    edit(origin);
+    q('[data-entry-type="income"]').click();
+    q("#entry-form .close-modal").click();
+    assert.equal(savedResult, result);
+    assert.equal(q("#record-count").textContent, "0");
+    assert.equal(w.localStorage.getItem("shiguang-ledger-local-v2"), null);
+    edit(origin, [], async () => {
+      throw new Error("草稿版本已更新");
+    });
+    submit();
+    await tick();
+    assert(!q("#entry-modal").classList.contains("hidden"));
+    assert.match(q("#toast").textContent, /草稿版本/);
+    w.dispatchEvent(new w.Event("ledger-scope-changed"));
+    assert(q("#entry-modal").classList.contains("hidden"));
+    q("#top-add").click();
+    assert.equal(q("#entry-form button[type=submit]").textContent, "保存账目");
+    assert.equal(q("#entry-form").noValidate, false);
   } finally {
     w.close();
   }

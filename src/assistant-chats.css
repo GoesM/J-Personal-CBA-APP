@@ -1,0 +1,231 @@
+/* A single entry from the ledger. The warmer indigo sets it apart from 记一笔. */
+#ai-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+  background: #eeedfc;
+  color: #4c4195;
+  border: 1px solid #d0ccef;
+  padding: 9px 16px;
+  font-size: 13px;
+}
+#ai-toggle span {
+  color: #7162bf;
+  font-size: 17px;
+  line-height: 1;
+}
+#ai-toggle:hover {
+  background: #e4e1fb;
+  border-color: #aaa3e1;
+}
+#ai-toggle[aria-expanded="true"] {
+  background: #574c9a;
+  border-color: #574c9a;
+  color: #fff;
+}
+#ai-toggle[aria-expanded="true"] span {
+  color: #e7e1ff;
+}
+#ai-discard {
+  margin-left: auto;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid #eadcd5;
+  background: #fffbf8;
+  color: #904c37;
+  font-weight: 600;
+  font-size: 12px;
+}
+#ai-discard:hover,
+.chat-row-actions [data-chat-action="delete"]:hover {
+  background: #f8eae6;
+  color: #873626;
+}
+
+.ai-chat-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+#assistant-drawer .ai-chat-toolbar .assistant-modes {
+  margin-right: auto;
+  align-self: center;
+  flex: none;
+}
+.ai-chat-toolbar button {
+  font-size: 13px;
+  border-radius: 7px;
+  border: 0;
+  padding: 7px 10px;
+  background: transparent;
+  color: #405c50;
+}
+.ai-chat-toolbar button:hover {
+  background: #eff3ef;
+}
+#ai-new-chat {
+  color: #305b47;
+  font-weight: 650;
+  background: #e8f2e9;
+}
+#ai-new-chat:hover {
+  background: #d9e9dc;
+}
+#ai-chat-history {
+  border: 1px solid #dee5de;
+}
+#ai-chat-title {
+  margin: 7px 0 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: #354d41;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: none;
+}
+#ai-chat.browsing-chats :is(#ai-thread, #ai-composer, #ai-chat-title) {
+  display: none;
+}
+#ai-chat-library {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 10px;
+  padding-top: 6px;
+}
+#assistant-drawer #ai-chat-search {
+  font-size: 13px;
+  background: #fafbf9;
+  padding: 10px 12px;
+  border-color: #dce4db;
+}
+#ai-chat-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px 4px 2px 2px;
+}
+.chat-row {
+  display: flex;
+  gap: 5px;
+  position: relative;
+  align-items: center;
+  border: 1px solid #e1e7df;
+  border-radius: 12px;
+  margin: 0 0 9px;
+  background: white;
+}
+.chat-row:has([aria-current="true"]) {
+  background: #f1f6f0;
+  border-color: #bcd2be;
+}
+.chat-row:hover {
+  border-color: #8fb298;
+}
+.chat-open {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  text-align: left;
+  background: transparent;
+  padding: 13px 4px 13px 13px;
+  border: none;
+  border-radius: 10px;
+  color: #263f32;
+  gap: 5px;
+}
+.chat-open strong,
+.chat-excerpt {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chat-open strong {
+  font-size: 14px;
+}
+.chat-excerpt {
+  font-size: 12px;
+  color: #54665b;
+}
+.chat-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  margin-top: 3px;
+  color: #68796f;
+}
+.chat-meta b {
+  background: #dbeadc;
+  color: #29563c;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-weight: 550;
+}
+.chat-meta .has-draft {
+  background: #f9eedc;
+  color: #825521;
+}
+.chat-row-actions {
+  display: flex;
+  flex: none;
+  padding-right: 8px;
+  align-items: center;
+  gap: 2px;
+}
+.chat-row-actions button {
+  border: 0;
+  border-radius: 6px;
+  padding: 6px;
+  color: #55685b;
+  background: transparent;
+  font-size: 12px;
+}
+.chat-row-actions button:hover {
+  background: #e5ede4;
+}
+.chat-row-actions [data-chat-action="delete"] {
+  color: #955342;
+}
+#ai-chat-dialog {
+  width: min(390px, 90vw);
+  padding: 23px;
+}
+#ai-chat-dialog h2 {
+  margin-bottom: 10px;
+  font-size: 18px;
+}
+#ai-chat-dialog-copy {
+  overflow-wrap: anywhere;
+  color: #59685e;
+  margin-bottom: 0;
+  font-size: 14px;
+  line-height: 1.7;
+}
+#ai-chat-dialog #ai-chat-name {
+  width: 100%;
+  margin-top: 13px;
+  font-size: 14px;
+}
+.ai-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 21px;
+  gap: 9px;
+}
+@container ai (max-width: 400px) {
+  #assistant-drawer .ai-chat-toolbar button {
+    font-size: 12px;
+    padding: 7px;
+  }
+  .chat-row-actions {
+    flex-direction: column;
+    gap: 0;
+  }
+}

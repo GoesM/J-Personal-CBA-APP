@@ -130,6 +130,9 @@ test("多选搜索保留选择，实付分摊至分，保存重开可编辑；�
   for (const file of [
     "accounting.js",
     "ledger-tools.js",
+    "../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js",
+    "assistant-usage.js",
+    "assistant-chats.js",
     "assistant.js",
     "app.js",
   ])
@@ -186,7 +189,7 @@ test("多选搜索保留选择，实付分摊至分，保存重开可编辑；�
     );
     w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
     const count = writes;
-    $("#assistant-open").click();
+    $("#ai-toggle").click();
     input("#assistant-text", "账单说明");
     $('[data-mode="ask"]').click();
     assert.match($("#assistant-label").textContent, /问/);
@@ -211,5 +214,76 @@ test("多选搜索保留选择，实付分摊至分，保存重开可编辑；�
     assert.equal(writes, count);
   } finally {
     dom.window.close();
+  }
+});
+
+test("侧栏渲染历史回复，收起保留输入，切换账本清除旧草稿与在途交互", async () => {
+  const dom = new JSDOM(source("index.html"), {
+    url: "https://ledger.test",
+    runScripts: "outside-only",
+  });
+  const w = dom.window,
+    q = (sel) => w.document.querySelector(sel);
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  let scope = "first",
+    finish;
+  w.ledgerAgentView = { ready: async () => {} };
+  w.ledgerApi = {
+    aiInfo: async () => ({ base: "https://model.test", model: "mock" }),
+    aiHistory: async () => ({
+      scope,
+      proposal: null,
+      history:
+        scope === "first"
+          ? [
+              { role: "user", text: "**原文**" },
+              {
+                role: "assistant",
+                text: "## 小结\n\n- **报销**\n\n|事项|金额|\n|---|---|\n|午餐|25|\n\n~~~text\n25 元\n~~~\n\n<b>原始标记</b>",
+              },
+            ]
+          : [],
+    }),
+    aiTurn: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  };
+  try {
+    for (const file of [
+      "../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js",
+      "assistant-chats.js",
+      "assistant.js",
+    ])
+      w.eval(source(file));
+    q("#ai-toggle").click();
+    await tick();
+    q('[data-mode="ask"]').click();
+    await tick();
+    assert.equal(q(".ai-markdown h2").textContent, "小结");
+    assert.equal(q(".ai-markdown li strong").textContent, "报销");
+    assert.equal(q(".ai-markdown table td").textContent, "午餐");
+    assert.match(q(".ai-markdown pre code").textContent, /25 元/);
+    assert.equal(q(".ai-markdown b"), null);
+    assert.equal(q(".ai-message.user p").textContent, "**原文**");
+    q("#assistant-text").value = "继续查账";
+    q("#ai-hide").click();
+    q("#ai-toggle").click();
+    assert.equal(q("#assistant-text").value, "继续查账");
+    q("#ai-send").click();
+    await tick();
+    q("#ai-hide").click();
+    assert(q("#assistant-drawer").hidden);
+    scope = "second";
+    w.dispatchEvent(new w.Event("ledger-scope-changed"));
+    q("#ai-toggle").click();
+    finish();
+    await tick();
+    assert.equal(q("#assistant-text").value, "");
+    assert.equal(q(".ai-markdown"), null);
+    assert(q("#ai-pending").hidden);
+    assert.equal(q("#ai-send").disabled, false);
+  } finally {
+    w.close();
   }
 });

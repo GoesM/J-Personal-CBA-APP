@@ -15,8 +15,19 @@
       href="./assets/characters/INTJ/icon.png"
     />
     <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./obligation-fold.css" />
+    <link rel="stylesheet" href="./assistant-chats.css" />
     <script defer src="./accounting.js"></script>
+    <script defer src="./annual-trend.js"></script>
     <script defer src="./ledger-tools.js"></script>
+    <script
+      defer
+      src="../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js"
+    ></script>
+    <script defer src="./assistant-images.js"></script>
+    <script defer src="./assistant-usage.js"></script>
+    <script defer src="./assistant-workspace.js"></script>
+    <script defer src="./assistant-chats.js"></script>
     <script defer src="./assistant.js"></script>
     <script defer src="./app.js"></script>
   </head>
@@ -67,14 +78,54 @@
             个人空间 <span>/</span>
             <strong id="breadcrumb-name">账目明细</strong>
           </div>
+          <div id="ai-workspace-tabs" role="group" aria-label="左侧工作区">
+            <button type="button" id="ai-show-ledger" aria-pressed="false">
+              账本
+            </button>
+            <button
+              type="button"
+              id="ai-show-draft"
+              aria-controls="ai-draft-workspace"
+              aria-pressed="true"
+            >
+              智填草稿
+            </button>
+          </div>
           <div class="top-actions">
-            <span class="demo-badge">本机数据</span
+            <button
+              type="button"
+              class="secondary-button"
+              id="ai-toggle"
+              aria-controls="assistant-drawer"
+              aria-expanded="false"
+              title="打开 AI 助手，智填账单或查询账本"
+            >
+              <span aria-hidden="true">✦</span> AI 助手</button
             ><button class="primary-button top-add" id="top-add" type="button">
               <span>＋</span> 记一笔
             </button>
           </div>
         </header>
 
+        <section
+          id="ai-draft-workspace"
+          aria-labelledby="ai-draft-title"
+          hidden
+        >
+          <header class="draft-workspace-heading">
+            <h1 id="ai-draft-title">账目草稿</h1>
+            <span id="ai-draft-summary" role="status"></span>
+            <button id="ai-discard" type="button" class="text-button" hidden>
+              清空当前草稿
+            </button>
+          </header>
+          <div id="ai-proposal" role="region" aria-label="待核对的账目"></div>
+          <footer id="ai-review-actions" hidden>
+            <button id="ai-apply" type="button" class="primary-button">
+              确认写入
+            </button>
+          </footer>
+        </section>
         <section class="page active" id="page-ledger" aria-label="账目明细">
           <div class="page-heading">
             <div>
@@ -119,10 +170,6 @@
                     账目记录
                     <span class="record-count" id="record-count">0</span>
                   </h2>
-                </div>
-                <div id="ai-actions" aria-label="账本智能体">
-                  <button type="button" id="assistant-open">✦ 从账单智填</button
-                  ><button type="button" id="assistant-ask">向账本提问</button>
                 </div>
                 <button class="text-button" id="clear-filters" type="button">
                   清除筛选
@@ -223,12 +270,23 @@
             <div class="analysis-basis">
               <p id="analysis-basis-hint"></p>
             </div>
+            <section
+              id="annual-trend-panel"
+              class="panel"
+              aria-labelledby="annual-trend-title"
+              hidden
+            >
+              <header class="annual-heading">
+                <h2 id="annual-trend-title">每月收支与净结余</h2>
+                <p>净额 = 实际收入 − 实际支出</p>
+              </header>
+              <div id="annual-trend"></div>
+            </section>
             <div class="analysis-columns">
               <div class="analysis-column" aria-label="普通收支统计">
-                <section class="panel chart-panel">
+                <section class="panel chart-panel" id="weekly-trend-panel">
                   <div class="panel-head">
                     <div>
-                      <div class="eyebrow">CASH FLOW</div>
                       <h2 id="trend-title">每周收支</h2>
                     </div>
                     <div class="chart-legend">
@@ -306,11 +364,41 @@
             </div>
             <div id="legacy-warning" class="legacy-warning hidden"></div>
             <div id="obligations-summary" class="obligations-summary"></div>
-            <h3>我欠别人 · 借入与还出</h3>
+            <h3 class="obligation-fold-heading">
+              <button
+                type="button"
+                aria-controls="payables-list"
+                aria-expanded="true"
+                class="obligation-fold"
+              >
+                <span>我欠别人 · 借入与还出</span>
+                <span class="obligation-fold-balance"></span>
+              </button>
+            </h3>
             <div id="payables-list"></div>
-            <h3>别人欠我 · 借出与收回</h3>
+            <h3 class="obligation-fold-heading">
+              <button
+                type="button"
+                aria-controls="receivables-list"
+                aria-expanded="true"
+                class="obligation-fold"
+              >
+                <span>别人欠我 · 借出与收回</span>
+                <span class="obligation-fold-balance"></span>
+              </button>
+            </h3>
             <div id="receivables-list"></div>
-            <h3>可报销账目 · 报销到账</h3>
+            <h3 class="obligation-fold-heading">
+              <button
+                type="button"
+                aria-controls="reimbursements-list"
+                aria-expanded="true"
+                class="obligation-fold"
+              >
+                <span>可报销账目 · 报销到账</span>
+                <span class="obligation-fold-balance"></span>
+              </button>
+            </h3>
             <div id="reimbursements-list"></div>
           </section>
         </section>
@@ -1047,11 +1135,21 @@
         </button>
       </footer>
     </dialog>
-    <dialog
+    <aside
+      hidden
       id="assistant-drawer"
       class="tool-dialog assistant-drawer"
       aria-labelledby="assistant-title"
     >
+      <div
+        id="ai-divider"
+        role="separator"
+        tabindex="0"
+        aria-label="调整 AI 边栏宽度"
+        aria-controls="assistant-drawer"
+        aria-orientation="vertical"
+        title="拖动调整宽度，或使用左右方向键"
+      ></div>
       <header class="tool-heading">
         <div>
           <h2 id="assistant-title">AI 智填</h2>
@@ -1060,19 +1158,47 @@
         <div class="ai-head-actions">
           <button data-mode="usage">用量</button
           ><button data-mode="config">模型设置</button
-          ><button type="button" data-dismiss aria-label="关闭">关闭</button>
+          ><button
+            type="button"
+            id="ai-hide"
+            aria-label="收起 AI 边栏"
+            title="收起边栏（Esc）"
+          >
+            收起
+          </button>
         </div>
       </header>
       <div class="assistant-body">
-        <nav class="assistant-modes" aria-label="工作方式">
-          <button data-mode="record">从账单智填</button
-          ><button data-mode="ask">向账本提问</button>
-        </nav>
         <section id="ai-chat">
+          <div class="ai-chat-toolbar">
+            <nav class="assistant-modes" aria-label="工作方式">
+              <button data-mode="record">账单智填</button>
+              <button data-mode="ask">账本智问</button>
+            </nav>
+            <button id="ai-new-chat" type="button">＋ 新聊天</button>
+            <button
+              id="ai-chat-history"
+              type="button"
+              aria-controls="ai-chat-library"
+              aria-expanded="false"
+            >
+              聊天历史
+            </button>
+          </div>
+          <h3 id="ai-chat-title">新对话</h3>
+          <div id="ai-chat-library" hidden>
+            <input
+              type="search"
+              id="ai-chat-search"
+              aria-label="搜索聊天标题或内容"
+              placeholder="搜索聊天标题或内容"
+              autocomplete="off"
+            />
+            <div id="ai-chat-list" role="list" aria-label="聊天历史"></div>
+          </div>
           <div id="ai-thread">
             <div id="ai-history" role="log" aria-live="polite"></div>
             <div id="ai-pending" hidden role="status"></div>
-            <div id="ai-proposal" hidden></div>
           </div>
           <div id="ai-composer">
             <div id="assistant-drop">
@@ -1092,6 +1218,10 @@
               ><small>拖入或粘贴截图，也可读取 CSV、TXT</small>
               <div id="assistant-images"></div>
             </div>
+            <div id="ai-image-guidance" hidden>
+              <small></small>
+              <button type="button" class="text-button">选择模型</button>
+            </div>
             <label for="assistant-text" id="assistant-label">处理要求</label>
             <textarea id="assistant-text" rows="2" maxlength="12000"></textarea>
             <div class="ai-send-row">
@@ -1100,11 +1230,6 @@
               ><button id="ai-send" class="primary-button">生成账目草稿</button>
             </div>
           </div>
-          <footer id="ai-review-actions" hidden>
-            <button id="ai-discard" class="text-button">放弃草稿</button
-            ><button id="ai-revise" class="secondary-button">补充说明</button
-            ><button id="ai-apply" class="primary-button">确认写入</button>
-          </footer>
         </section>
         <section id="ai-config" hidden>
           <label>API 服务地址<input id="ai-base" type="url" /></label
@@ -1140,14 +1265,12 @@
           <button class="primary-button" id="ai-save">保存模型设置</button>
         </section>
         <section id="ai-usage" hidden>
-          <label
-            >统计范围<select id="ai-period">
-              <option value="1">近 24 小时</option>
-              <option value="7">近 1 周（7 天）</option>
-              <option value="30">近 1 月（30 天）</option>
-              <option value="365">近 1 年（365 天）</option>
-            </select></label
-          >
+          <div id="ai-period" role="group" aria-label="统计范围">
+            <button data-days="1" aria-pressed="true">24 小时</button>
+            <button data-days="7" aria-pressed="false">7 天</button>
+            <button data-days="30" aria-pressed="false">30 天</button>
+            <button data-days="365" aria-pressed="false">1 年</button>
+          </div>
           <div id="ai-usage-result"></div>
           <small
             >统计本机应用发出的模型请求，按调用时的单价估算。DeepSeek
@@ -1157,6 +1280,32 @@
         <button id="ai-back" class="secondary-button" hidden>返回</button>
         <p id="assistant-status" role="status"></p>
       </div>
+    </aside>
+    <dialog
+      id="ai-chat-dialog"
+      class="tool-dialog"
+      aria-labelledby="ai-chat-dialog-heading"
+      aria-describedby="ai-chat-dialog-copy"
+    >
+      <form id="ai-chat-form">
+        <h2 id="ai-chat-dialog-heading"></h2>
+        <p id="ai-chat-dialog-copy"></p>
+        <input
+          id="ai-chat-name"
+          type="text"
+          aria-label="聊天名称"
+          autocomplete="off"
+          hidden
+        />
+        <div class="ai-dialog-actions">
+          <button id="ai-chat-cancel" type="button" class="secondary-button">
+            取消
+          </button>
+          <button id="ai-chat-confirm" type="submit" class="primary-button">
+            确定
+          </button>
+        </div>
+      </form>
     </dialog>
   </body>
 </html>

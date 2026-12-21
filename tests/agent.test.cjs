@@ -161,11 +161,18 @@ test("服务切换隔离 Token，逐轮按历史价格计费，时间范围与�
   );
   const day = await service.usage(1),
     week = await service.usage(7);
-  assert.equal(day[0].cost, 2.4);
-  assert.equal(day[1].unknown, 1);
-  assert.equal(week[0].calls, 2);
+  assert.equal(day.buckets.length, 24);
+  assert.equal(
+    week.buckets.reduce((n, b) => n + b.calls, 0),
+    week.totals.calls,
+  );
+  assert.equal(week.totals.calls, 3);
+  assert.equal(week.recent.at(-1).cost, 0.01);
+  assert.equal(day.models[0].cost, 2.4);
+  assert.equal(day.models[1].unknown, 1);
+  assert.equal(week.models[0].calls, 2);
   for (const d of [30, 365])
-    assert.equal((await service.usage(d))[0].input, 1000020);
+    assert.equal((await service.usage(d)).models[0].input, 1000020);
   assert.equal(
     priceFactor(
       { basis: "高峰参考价" },
@@ -219,4 +226,184 @@ test("只写入核对勾选的账目，保留人工修订；先提问仍可确�
   assert.equal(result.entries.length, 1);
   assert.equal(result.entries[0].amount, 16.8);
   assert.equal(result.entries[0].id, proposal.changes[1].after.id);
+});
+
+test("首次追问也提供部分草稿；手工编辑在重启后随下一轮传给模型，分批写入保留剩余行", async (t) => {
+  const root = await directory(t),
+    store = new LedgerStore(path.join(root, "ledger"));
+  await store.save(seed());
+  const scope = ["book", "gen"];
+  const replies = [],
+    messages = [];
+  const service = {
+    config: async () => ({ model: "test" }),
+    chat: async (c, m) => {
+      messages.push(structuredClone(m));
+      return replies.shift();
+    },
+  };
+  let agent = new LedgerAgent(root, service);
+  const turn = async (text) =>
+    agent.turn(scope, await store.load(), { mode: "record", text });
+  replies.push(
+    { content: "晚餐是哪天？" },
+    call("propose_entries", {
+      changes: [
+        {
+          action: "create",
+          fields: { type: "expense", description: "晚餐", amount: 25 },
+        },
+        { action: "create", fields: { type: "expense", description: "停车" } },
+      ],
+      reason: "能补充日期吗？",
+    }),
+  );
+  const first = await turn("晚餐25元，另有一笔停车费");
+  const [meal, parking] = first.proposal.changes;
+  assert.match(meal.issue, /日期/);
+  assert.equal(meal.after.amount, 25);
+  await assert.rejects(agent.apply(scope, store, first.proposal.id), /待补全/);
+  assert.equal((await store.load()).entries.length, 0);
+  for (const badFields of [
+    { description: {} },
+    { amount: "25" },
+    { credit: { party: {} } },
+    { special: [{ kind: "lent", party: {} }] },
+  ]) {
+    await assert.rejects(
+      agent.saveEdit(scope, await store.load(), {
+        id: first.proposal.id,
+        index: 0,
+        after: { ...meal.after, ...badFields },
+      }),
+      /字段无效/,
+    );
+  }
+  const filled = {
+    ...meal.after,
+    date: "2026-12-07",
+    description: "手动改为小组聚餐",
+    categoryId: "meal",
+    special: [{ kind: "lent", party: "小王", amount: 10 }],
+    credit: { party: "月付", amount: 25 },
+  };
+  const edited = await agent.saveEdit(scope, await store.load(), {
+    id: first.proposal.id,
+    index: 0,
+    after: filled,
+  });
+  assert(!edited.changes[0].issue);
+  assert.equal(edited.changes[1].after.id, parking.after.id);
+  await assert.rejects(
+    agent.saveEdit(scope, await store.load(), {
+      id: first.proposal.id,
+      index: 0,
+      after: filled,
+    }),
+    /失效/,
+  );
+  agent = new LedgerAgent(root, service);
+  assert.equal((await agent.draft(scope)).id, edited.id);
+  assert.equal(await agent.draft(["other", "gen"]), null);
+  replies.push(
+    { content: "好的，已调整日期。" },
+    call("propose_entries", {
+      changes: [
+        { action: "update", id: meal.after.id, fields: { date: "2026-12-06" } },
+      ],
+      reason: "已更新日期。",
+    }),
+  );
+  const revised = await turn("聚餐的日期改为前天");
+  assert(
+    messages
+      .at(-1)
+      .some(
+        (m) =>
+          String(m.content).includes("手动改为小组聚餐") &&
+          String(m.content).includes("小王"),
+      ),
+  );
+  assert.equal(
+    revised.proposal.changes[0].after.description,
+    filled.description,
+  );
+  assert.equal(revised.proposal.changes[0].after.date, "2026-12-06");
+  assert.deepEqual(
+    revised.proposal.changes[0].after.special,
+    edited.changes[0].after.special,
+  );
+  assert.deepEqual(revised.proposal.changes[0].after.credit, filled.credit);
+  assert.deepEqual(revised.proposal.changes[1], edited.changes[1]);
+  await agent.apply(scope, store, {
+    id: revised.proposal.id,
+    items: [{ index: 0 }],
+  });
+  const remaining = await agent.draft(scope);
+  assert.equal(remaining.changes.length, 1);
+  assert.equal(remaining.changes[0].after.id, parking.after.id);
+  const complete = await agent.saveEdit(scope, await store.load(), {
+    id: remaining.id,
+    index: 0,
+    after: {
+      ...parking.after,
+      categoryId: "meal",
+      amount: 5,
+      date: "2026-12-05",
+    },
+  });
+  const saved = await agent.apply(scope, store, complete.id);
+  assert.equal(saved.entries.length, 2);
+  assert.equal(await agent.draft(scope), null);
+});
+
+test("仅文字模型保留澄清与可编辑空行；整行替换能清除拆分及信用付款", async (t) => {
+  const root = await directory(t),
+    scope = ["a", "1"],
+    store = new LedgerStore(path.join(root, "ledger"));
+  await store.save(seed());
+  const replies = [
+    { content: "需要补哪些信息？" },
+    { content: "请告知金额与事项。" },
+  ];
+  const agent = new LedgerAgent(root, {
+    config: async () => ({ model: "m" }),
+    chat: async () => replies.shift(),
+  });
+  const turn = async (text) =>
+    agent.turn(scope, await store.load(), { mode: "record", text });
+  const first = await turn("帮我记一笔");
+  const blank = first.proposal.changes[0].after;
+  assert.deepEqual(Object.keys(blank), ["id"]);
+  assert.match(first.reply, /草稿/);
+  await assert.rejects(agent.apply(scope, store, first.proposal.id), /待补全/);
+  replies.push(
+    call("propose_entries", { changes: [create], reason: "晚餐20元" }),
+  );
+  const next = await turn("记晚餐");
+  assert.equal(next.proposal.changes[0].after.id, blank.id);
+  const row = next.proposal.changes[0].after;
+  let saved = await agent.saveEdit(scope, await store.load(), {
+    id: next.proposal.id,
+    index: 0,
+    after: {
+      ...row,
+      credit: { party: "花呗", amount: 20 },
+      special: [{ kind: "lent", party: "同学", amount: 10 }],
+    },
+  });
+  saved = await agent.saveEdit(scope, await store.load(), {
+    id: saved.id,
+    index: 0,
+    after: row,
+  });
+  assert.equal(saved.changes[0].after.special, undefined);
+  assert.equal(saved.changes[0].after.credit, undefined);
+  replies.push({ content: "已经处理。" }, { content: "没问题。" });
+  const unchanged = await turn("我再核实");
+  assert.match(unchanged.reply, /草稿保留上一版/);
+  assert.deepEqual(unchanged.proposal, saved);
+  await agent.discard(scope, unchanged.proposal.id);
+  assert.equal(await agent.draft(scope), null);
+  assert.equal((await store.load()).entries.length, 0);
 });

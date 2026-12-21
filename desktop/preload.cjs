@@ -2,13 +2,17 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const invoke = (method, value) => ipcRenderer.invoke("ledger", method, value);
 contextBridge.exposeInMainWorld("ledgerApi", {
+  openWebLink: (url) => invoke("openWebLink", url),
   aiRates: (value) => invoke("aiRates", value),
   aiInfo: (value) => invoke("aiInfo", value),
   aiConfigure: (value) => invoke("aiConfigure", value),
   aiModels: (value) => invoke("aiModels", value),
   aiUsage: (value) => invoke("aiUsage", value),
+  aiChats: (value) => invoke("aiChats", value),
+  aiManageChat: (value) => invoke("aiManageChat", value),
   aiHistory: (value) => invoke("aiHistory", value),
   aiTurn: (value) => invoke("aiTurn", value),
+  aiSaveDraft: (value) => invoke("aiSaveDraft", value),
   aiApply: (value) => invoke("aiApply", value),
   aiDiscard: (value) => invoke("aiDiscard", value),
   getAppearance: () => invoke("getAppearance"),

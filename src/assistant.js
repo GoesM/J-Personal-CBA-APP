@@ -15,55 +15,107 @@
     loadingFiles = 0,
     proposal = null,
     scope = null,
+    chatId = null,
     connection = null,
     priceDirty = false;
+  let imageRequestRejected = false;
   let files = [],
     drafts = { record: "", ask: "" };
   let workMode = "record",
-    revising = false,
-    renderedProposal = null;
+    renderedProposal;
+  let skipped = new Set();
+  const unsent = new Map();
+  let bookVersion = 0;
+  let loaded = false,
+    opener;
+  const markdown = window.markdownit({ html: false, breaks: true });
+  markdown.validateLink = (url) => /^https?:\/\//i.test(url);
+  markdown.renderer.rules.image = (tokens, index) =>
+    markdown.utils.escapeHtml(tokens[index].content || "图片");
+  const chatPanel = window.createChatPanel({
+    manage: manageChat,
+    discard: discardDraft,
+    getScope: () => scope,
+    markdown,
+  });
+  $("#ai-history").addEventListener("click", (event) => {
+    const link = event.target.closest(".ai-markdown a[href]");
+    if (!link) return;
+    event.preventDefault();
+    api?.openWebLink?.(link.href).catch((e) => status(e.message));
+  });
   function syncReview() {
-    const review = mode === "record" && Boolean(proposal) && !revising;
-    $("#ai-proposal").hidden = !review;
-    $("#ai-composer").hidden = review;
-    $("#ai-review-actions").hidden = !review;
-    if (review) {
-      const count = $("#ai-proposal").querySelectorAll(
-        "[data-select]:checked",
-      ).length;
-      $("#ai-apply").textContent = "确认写入 " + count + " 项";
-      $("#ai-apply").disabled = busy || !count;
+    const active = !drawer.hidden && mode === "record";
+    document.body.classList.toggle("ai-draft-open", active);
+    $("#ai-draft-workspace").hidden = !active;
+    const rows = proposal?.changes || [];
+    const pending = rows.filter((c) => c.issue).length;
+    $("#ai-draft-summary").textContent = rows.length
+      ? rows.length + " 项" + (pending ? " · " + pending + " 项待补充" : "")
+      : "暂无草稿";
+    $("#ai-composer").hidden = false;
+    $("#ai-review-actions").hidden = !rows.length;
+    if (mode === "record") {
+      $("#ai-send").textContent = rows.length ? "更新草稿" : "生成草稿";
+      $("#assistant-label").textContent = rows.length
+        ? "补充或调整草稿"
+        : "你的处理要求";
+      $("#assistant-text").placeholder = rows.length
+        ? "例如：第二笔是替同事垫付的，金额改为 25 元。"
+        : "例如：识别这张月付账单，核对已有订单，再准备还款记录。";
     }
+    const count = $("#ai-proposal").querySelectorAll(
+      "[data-select]:checked",
+    ).length;
+    $("#ai-apply").textContent = "确认写入 " + count + " 项";
+    $("#ai-apply").disabled = busy || !count;
+    $("#ai-discard").hidden = !rows.length;
+    $("#ai-discard").disabled = busy;
+    for (const check of $("#ai-proposal").querySelectorAll("[data-select]")) {
+      check.disabled =
+        busy || Boolean(rows[Number(check.dataset.select)]?.issue);
+    }
+    for (const button of $("#ai-proposal").querySelectorAll(".ai-draft-edit"))
+      button.disabled = busy;
   }
   const buttons = [...drawer.querySelectorAll("[data-mode]")];
   const priceFields = ["input", "cached", "output"];
+  function syncImageGuidance() {
+    const withImages = files.some((f) => f.image);
+    if (!withImages) imageRequestRejected = false;
+    const textOnly = connection?.image === false;
+    const blocked = withImages && textOnly;
+    const hint = $("#ai-image-guidance");
+    hint.hidden = !(blocked || (withImages && imageRequestRejected));
+    hint.querySelector("small").textContent = blocked
+      ? "当前模型仅支持文字。请切换到支持图片的模型，或移除截图后发送账单文字。"
+      : imageRequestRejected
+        ? "文字和截图已保留，可重试或调整模型。"
+        : "";
+    $("#ai-send").disabled = busy || blocked;
+    $("#assistant-drop > small").textContent =
+      textOnly && !withImages
+        ? "当前模型支持文本账单（CSV、TXT）"
+        : "拖入或粘贴截图，也可读取 CSV、TXT";
+  }
+  $("#ai-image-guidance button").onclick = () => enter("config");
   function setBusy(value) {
     busy = value;
     drawer.querySelectorAll("button,input,textarea,select").forEach((n) => {
-      if (!n.hasAttribute("data-dismiss")) n.disabled = value;
+      if (n.id !== "ai-hide") n.disabled = value;
     });
     syncReview();
+    syncImageGuidance();
   }
-  drawer.addEventListener("cancel", (event) => {
-    if (busy) event.preventDefault();
-  });
-  drawer.querySelector("[data-dismiss]").addEventListener(
-    "click",
-    (event) => {
-      if (busy) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-    },
-    true,
-  );
   async function task(fn) {
     if (busy) return;
+    const version = bookVersion;
     setBusy(true);
     status("");
     try {
       await fn();
     } catch (e) {
+      if (version !== bookVersion) return;
       status(
         String(e.message || e).replace(
           /^Error invoking remote method '[^']+': Error: /,
@@ -72,9 +124,11 @@
       );
     } finally {
       setBusy(false);
+      if (version !== bookVersion && !drawer.hidden) open(mode, opener);
     }
   }
   function show(panel) {
+    chatPanel.close();
     if (["record", "ask"].includes(mode))
       drafts[mode] = $("#assistant-text").value;
     mode = panel;
@@ -104,12 +158,7 @@
         mode === "ask"
           ? "这个月实付多少？还有哪些垫付没有收回？"
           : "例如：识别这张月付账单，核对已有订单，再准备还款记录。";
-      $("#ai-send").textContent =
-        mode === "record"
-          ? revising
-            ? "重新生成草稿"
-            : "生成账目草稿"
-          : "发送问题";
+      if (mode === "ask") $("#ai-send").textContent = "发送问题";
     }
     const empty = $("#ai-history .ai-empty");
     if (empty)
@@ -126,10 +175,13 @@
     for (const row of rows) {
       const item = el("article", "");
       item.className = "ai-message " + row.role;
-      item.append(
-        el("small", row.role === "user" ? "我" : "账本助手"),
-        el("p", row.text),
-      );
+      item.append(el("small", row.role === "user" ? "我" : "账本助手"));
+      if (row.role === "assistant") {
+        const content = el("div", "");
+        content.className = "ai-markdown";
+        content.innerHTML = markdown.render(String(row.text || ""));
+        item.append(content);
+      } else item.append(el("p", row.text));
       area.append(item);
     }
     if (rows.length === 0) {
@@ -145,144 +197,290 @@
     const thread = $("#ai-thread");
     thread.scrollTop = thread.scrollHeight;
   }
-  async function history() {
-    const next = await api.aiHistory();
-    if (scope !== next.scope) {
-      scope = next.scope;
-      drafts = { record: "", ask: "" };
-      $("#assistant-text").value = "";
-      files = [];
-      paintFiles();
+  function renderChat(next) {
+    if (scope !== next.scope) unsent.clear();
+    else if (chatId && chatId !== next.chatId) {
+      if (mode === workMode) drafts[mode] = $("#assistant-text").value;
+      if (drafts.record || drafts.ask || files.length || skipped.size)
+        unsent.set(chatId, { drafts, files, skipped, imageRequestRejected });
     }
+    if (scope !== next.scope || chatId !== next.chatId) {
+      scope = next.scope;
+      chatId = next.chatId;
+      const buffered = unsent.get(chatId);
+      unsent.delete(chatId);
+      skipped = buffered?.skipped || new Set();
+      drafts = buffered?.drafts || { record: "", ask: "" };
+      files = buffered?.files || [];
+      imageRequestRejected = buffered?.imageRequestRejected || false;
+      $("#assistant-text").value = drafts[workMode];
+      paintFiles();
+      renderedProposal = null;
+      $("#ai-proposal").scrollTop = 0;
+    }
+    $("#ai-chat-title").textContent = next.title || "新对话";
+    $("#ai-chat-title").title = next.title || "新对话";
     paintConversation(next.history);
     proposal = next.proposal;
     paintProposal();
     syncReview();
   }
+  async function history() {
+    const version = bookVersion;
+    const next = await api.aiHistory();
+    if (version !== bookVersion) return;
+    renderChat(next);
+    if (!$("#ai-chat-library").hidden) await chatPanel.refresh();
+  }
+  async function manageChat(action, id, title) {
+    if (busy) return;
+    if (loadingFiles) return status("请等待附件读取完成后再管理聊天。");
+    const version = bookVersion;
+    await task(async () => {
+      const next = await api.aiManageChat({ scope, chatId, action, id, title });
+      if (version !== bookVersion || next.scope !== scope) return;
+      const opened = action === "create" || action === "switch";
+      if (opened) chatPanel.close();
+      renderChat(next);
+      if (action === "delete") unsent.delete(id);
+      if (!opened) {
+        if (!$("#ai-chat-library").hidden) await chatPanel.refresh();
+        return;
+      }
+      if (next.proposal && mode !== "record") show("record");
+      if (mode === "record") $("#ai-show-draft").click();
+    });
+    if (version !== bookVersion || drawer.hidden) return;
+    if ($("#ai-chat-library").hidden) $("#assistant-text").focus();
+    else $("#ai-chat-search").focus();
+  }
+  function categoryLabel(entry) {
+    return (
+      window.ledgerAgentView?.categoryName(entry.categoryId) || "类别待补充"
+    );
+  }
+  function amountLabel(amount) {
+    return Number.isFinite(amount)
+      ? "¥ " +
+          amount.toLocaleString("zh-CN", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })
+      : "金额待补充";
+  }
+  function flowLines(entry) {
+    const lines = [];
+    for (const part of entry.special || []) {
+      if (!part) continue;
+      lines.push(
+        [
+          window.LedgerAccounting.TAGS[part.kind]?.name || "往来类型待补充",
+          part.party,
+          amountLabel(part.amount),
+          part.principal == null
+            ? null
+            : "核销本金 " + amountLabel(part.principal),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      );
+    }
+    if (entry.credit)
+      lines.unshift(
+        ["信用付款", entry.credit.party, amountLabel(entry.credit.amount)]
+          .filter(Boolean)
+          .join(" · "),
+      );
+    return lines;
+  }
   function details(entry) {
-    if (!entry) return "无";
-    return [
-      entry.date,
-      entry.description,
-      (entry.type === "income" ? "收入 " : "支出 ") + entry.amount + " 元",
-      "类别 " +
-        (window.ledgerAgentView?.categoryName(entry.categoryId) ||
-          entry.categoryId),
-      ...(entry.special || []).map(
-        (p) =>
-          window.LedgerAccounting.TAGS[p.kind].name +
-          " · " +
-          p.party +
-          " " +
-          p.amount +
-          " 元" +
-          (p.principal != null ? "，核销本金 " + p.principal : "") +
-          (p.targetId ? "，关联 " + p.targetId : ""),
-      ),
-      ...(entry.credit
-        ? ["信用付款 " + entry.credit.party + " " + entry.credit.amount + " 元"]
-        : []),
-    ].join("\n");
+    const type =
+      { expense: "支出", income: "收入" }[entry.type] || "收支类型待补充";
+    const lines = [
+      entry.description || "事项待补充",
+      [
+        entry.date || "日期待补充",
+        type,
+        categoryLabel(entry),
+        amountLabel(entry.amount),
+      ].join(" · "),
+    ];
+    return [...lines, ...flowLines(entry)].join("\n");
+  }
+  function editRow(change, index) {
+    if (busy) return;
+    const version = bookVersion,
+      expectedScope = scope,
+      expectedChat = chatId,
+      id = proposal.id;
+    window.ledgerAgentView.editDraft(change.after, {
+      changes: proposal.changes,
+      onSave: async (after) => {
+        if (
+          busy ||
+          version !== bookVersion ||
+          expectedChat !== chatId ||
+          id !== proposal?.id
+        )
+          throw Error("当前草稿已更新，请重新打开此项。");
+        setBusy(true);
+        try {
+          const next = await api.aiSaveDraft({
+            scope: expectedScope,
+            chatId: expectedChat,
+            id,
+            index,
+            after,
+          });
+          if (version !== bookVersion) return;
+          proposal = next;
+          paintProposal();
+          if (!$("#ai-chat-library").hidden) await chatPanel.refresh();
+          if (version !== bookVersion) return;
+          status("草稿已更新，可以继续补充说明。");
+        } finally {
+          setBusy(false);
+          if (version !== bookVersion && !drawer.hidden) open(mode, opener);
+        }
+      },
+    });
   }
   function paintProposal() {
     const area = $("#ai-proposal");
-    if (renderedProposal === proposal?.id) return;
+    // A revision id changes for both model updates and manual edits.
+    if (renderedProposal === proposal?.id && area.childElementCount) return;
     renderedProposal = proposal?.id;
-    revising = false;
     area.replaceChildren();
-    if (!proposal) return;
-    area.append(el("h3", "核对账目草稿"));
-    proposal.changes.forEach((c, index) => {
-      const entry = c.after || c.before,
-        card = el("article", "");
+    const rows = proposal?.changes || [];
+    const liveIds = new Set(rows.map((c) => (c.after || c.before).id));
+    for (const id of skipped) if (!liveIds.has(id)) skipped.delete(id);
+    if (!rows.length) {
+      const prompt = el(
+        "p",
+        "在右侧描述收付款，或添加一张账单截图。第一份草稿会显示在这里。",
+      );
+      prompt.className = "ai-draft-empty";
+      area.append(prompt);
+      return;
+    }
+    rows.forEach((change, index) => {
+      const entry = change.after || change.before;
+      const card = el("article", ""),
+        head = el("label", "");
+      head.className = "ai-draft-head";
       card.dataset.index = index;
-      const head = el("label", ""),
-        check = document.createElement("input");
+      const check = document.createElement("input");
       check.type = "checkbox";
-      check.checked = true;
       check.dataset.select = index;
-      const op = c.before ? (c.after ? "修改" : "删除") : "新增";
+      check.checked = !change.issue && !skipped.has(entry.id);
+      check.disabled = Boolean(change.issue) || busy;
+      check.setAttribute("aria-label", "写入第 " + (index + 1) + " 项");
+      const op = change.before ? (change.after ? "修改" : "删除") : "新增";
       head.append(
         check,
         el("span", op),
-        el("strong", entry.description),
-        el("b", "¥ " + entry.amount.toFixed(2)),
+        el("strong", entry.description || "待补充事项"),
+        el("b", amountLabel(entry.amount)),
       );
-      card.append(head);
-      const body = el("details", "");
-      body.open = proposal.changes.length === 1;
-      body.append(el("summary", c.after ? "核对与修改" : "查看原账目"));
-      if (c.before) body.append(el("pre", "原账目\n" + details(c.before)));
-      if (c.after) {
-        const fields = el("div", "");
-        fields.className = "ai-review-fields";
-        for (const [key, title, type] of [
-          ["date", "日期", "date"],
-          ["description", "事项", "text"],
-          ["amount", "金额（元）", "number"],
-        ]) {
-          const label = el("label", title),
-            input = document.createElement("input");
-          input.type = type;
-          input.value = c.after[key];
-          input.dataset.field = key;
-          if (key === "description") input.maxLength = 80;
-          if (key === "amount") {
-            input.step = "0.01";
-            input.min = "0";
-            input.readOnly = Boolean(c.after.credit || c.after.special?.length);
-          }
-          label.append(input);
-          fields.append(label);
-        }
-        body.append(
-          fields,
-          el("small", details(c.after).split("\n").slice(3).join("\n")),
-        );
+      const meta = el(
+        "p",
+        [
+          entry.date || "日期待补充",
+          { expense: "支出", income: "收入" }[entry.type] || "收支类型待补充",
+          categoryLabel(entry),
+        ].join(" · "),
+      );
+      meta.className = "ai-draft-meta";
+      card.append(head, meta);
+      if (change.issue) {
+        const hint = el("p", change.issue);
+        hint.className = "ai-draft-issue";
+        card.append(hint);
       }
-      card.append(body);
-      area.append(card);
+      const flows = flowLines(entry);
+      if (flows.length) {
+        const list = el("ul", "");
+        list.className = "ai-draft-flows";
+        for (const line of flows.slice(0, 3)) list.append(el("li", line));
+        card.append(list);
+        if (flows.length > 3) {
+          const more = el("details", "");
+          more.append(el("summary", "其余 " + (flows.length - 3) + " 项往来"));
+          const rest = el("ul", "");
+          rest.className = "ai-draft-flows";
+          for (const line of flows.slice(3)) rest.append(el("li", line));
+          more.append(rest);
+          card.append(more);
+        }
+      }
+      if (change.before && change.after) {
+        const body = el("details", "");
+        body.append(
+          el("summary", "对照原账目"),
+          el("pre", details(change.before)),
+        );
+        card.append(body);
+      }
+      if (change.after) {
+        const edit = el("button", "编辑草稿");
+        edit.type = "button";
+        edit.className = "secondary-button ai-draft-edit";
+        edit.setAttribute("aria-label", "编辑第 " + (index + 1) + " 项草稿");
+        edit.onclick = () => editRow(change, index);
+        card.append(edit);
+      }
+      card.classList.toggle("skipped", skipped.has(entry.id));
       check.onchange = () => {
+        if (check.checked) skipped.delete(entry.id);
+        else skipped.add(entry.id);
         card.classList.toggle("skipped", !check.checked);
         syncReview();
       };
+      area.append(card);
     });
-    $("#ai-proposal").scrollIntoView?.({ block: "start" });
   }
   $("#ai-apply").onclick = () =>
     task(async () => {
       const items = [
         ...$("#ai-proposal").querySelectorAll("[data-select]:checked"),
-      ].map((check) => {
-        const index = Number(check.dataset.select),
-          entry = proposal.changes[index].after,
-          edits = {};
-        for (const input of check
-          .closest("article")
-          .querySelectorAll("[data-field]")) {
-          const key = input.dataset.field,
-            value = key === "amount" ? input.valueAsNumber : input.value.trim();
-          if (!input.readOnly && value !== entry[key]) edits[key] = value;
-        }
-        return Object.keys(edits).length ? { index, edits } : { index };
-      });
-      await window.ledgerAgentView.ready();
-      const next = await api.aiApply({ id: proposal.id, items });
-      window.ledgerAgentView.applied(next);
+      ].map((check) => ({ index: Number(check.dataset.select) }));
+      const version = bookVersion,
+        id = proposal.id;
+      const workspace = $(".app-shell");
+      workspace.inert = true;
+      try {
+        await window.ledgerAgentView.ready();
+        if (version !== bookVersion) return;
+        const next = await api.aiApply({ scope, chatId, id, items });
+        if (version !== bookVersion) return;
+        window.ledgerAgentView.applied(next);
+      } finally {
+        workspace.inert = false;
+      }
       await history();
-      status("已保存到当前账本。");
+      if (version === bookVersion)
+        status(
+          "已写入 " +
+            items.length +
+            " 项" +
+            (proposal ? "，其余草稿可继续编辑。" : "。"),
+        );
     });
-  $("#ai-discard").onclick = () =>
-    task(async () => {
-      await api.aiDiscard(proposal.id);
-      await history();
-    });
-  $("#ai-revise").onclick = () => {
-    revising = true;
-    show("record");
-    status("补充需要修改的地方，再重新生成草稿。");
-    $("#assistant-text").focus();
+  $("#ai-discard").onclick = () => {
+    if (!busy && proposal) chatPanel.confirmDiscard(proposal);
   };
+  function discardDraft(id) {
+    task(async () => {
+      const version = bookVersion;
+      await api.aiDiscard({ scope, chatId, id });
+      if (version !== bookVersion) return;
+      skipped.clear();
+      proposal = null;
+      paintProposal();
+      syncReview();
+      await history();
+    });
+  }
   $("#assistant-text").onkeydown = (event) => {
     if (
       !event.isComposing &&
@@ -304,12 +502,22 @@
             ? " · 支持图片"
             : m.image === false
               ? " · 仅文本"
-              : ""),
+              : " · 图片能力未知"),
       );
       o.value = m.id;
       s.append(o);
     }
-    if (items.some((m) => m.id === current)) s.value = current;
+    const selected = items.find((m) => m.id === current);
+    if (selected) {
+      s.value = current;
+      if (
+        typeof selected.image === "boolean" &&
+        connection?.model === current
+      ) {
+        connection = { ...connection, image: selected.image };
+        syncImageGuidance();
+      }
+    }
   }
   function paintRates(c) {
     const r = c?.rates;
@@ -330,70 +538,17 @@
       ? new URL(connection.base).host + " · " + connection.model
       : "尚未选择模型";
     models(
-      connection.model ? [{ id: connection.model }] : [],
+      connection.model
+        ? [{ id: connection.model, image: connection.image }]
+        : [],
       connection.model,
     );
     paintRates(connection);
   }
-  async function usage() {
-    const rows = await api.aiUsage(Number($("#ai-period").value)),
-      area = $("#ai-usage-result");
-    area.replaceChildren();
-    const total = (k) => rows.reduce((n, r) => n + r[k], 0);
-    area.append(
-      el(
-        "h3",
-        "估算费用 " +
-          (total("calls") && total("unknown") === total("calls")
-            ? "待定"
-            : "¥ " + total("cost").toFixed(5)),
-      ),
-    );
-    area.append(
-      el(
-        "p",
-        total("calls") +
-          " 次调用 · 输入 " +
-          total("input").toLocaleString() +
-          " Token · 输出 " +
-          total("output").toLocaleString() +
-          " Token",
-      ),
-    );
-    if (total("unknown"))
-      area.append(
-        el(
-          "p",
-          total("unknown") +
-            " 次调用费用待定，其中 " +
-            total("unmetered") +
-            " 次未返回 Token 用量。",
-        ),
-      );
-    for (const r of rows) {
-      const card = el("article", "");
-      card.append(
-        el("strong", r.model),
-        el("small", new URL(r.base).host + " · " + r.calls + " 次"),
-        el(
-          "p",
-          "输入 " +
-            r.input +
-            "（缓存命中 " +
-            r.cached +
-            "） · 输出 " +
-            r.output +
-            " · " +
-            (r.unknown === r.calls ? "费用待定" : "¥ " + r.cost.toFixed(5)),
-        ),
-      );
-      area.append(card);
-    }
-  }
   function enter(panel) {
     show(panel);
     status("");
-    if (panel === "usage") return task(usage);
+    if (panel === "usage") return task(() => window.ledgerUsage.load());
     if (panel === "config")
       return task(async () => {
         await info();
@@ -408,26 +563,148 @@
     if (!busy) $("#assistant-text").focus();
   }
   buttons.forEach((b) => (b.onclick = () => enter(b.dataset.mode)));
-  function open(panel) {
-    if (!drawer.open) drawer.showModal();
-    revising = false;
+  const divider = $("#ai-divider");
+  let preferredWidth = Number(localStorage.getItem("ai-panel-width")) || 440;
+  function fit(width = preferredWidth, remember = false) {
+    const min = Math.min(334, Math.floor(innerWidth / 2));
+    const max = Math.max(min, Math.min(840, innerWidth - 440));
+    const actual = Math.round(Math.min(max, Math.max(min, width)));
+    document.body.style.setProperty("--ai-panel-width", actual + "px");
+    for (const [k, v] of Object.entries({ min, max, now: actual }))
+      divider.setAttribute("aria-value" + k, v);
+    divider.setAttribute("aria-valuetext", actual + " 像素");
+    if (remember) {
+      preferredWidth = actual;
+      localStorage.setItem("ai-panel-width", actual);
+    }
+  }
+  window.addEventListener("resize", () => fit());
+  let drag = null;
+  divider.onpointerdown = (e) => {
+    if (e.button !== 0 || drag !== null) return;
+    drag = e.pointerId;
+    divider.setPointerCapture(drag);
+    document.body.classList.add("ai-resizing");
+  };
+  divider.onpointermove = (e) => {
+    if (e.pointerId === drag) fit(innerWidth - e.clientX);
+  };
+  divider.onpointerup = (e) => {
+    if (e.pointerId === drag) {
+      fit(innerWidth - e.clientX, true);
+      divider.releasePointerCapture(drag);
+    }
+  };
+  divider.onlostpointercapture = () => {
+    drag = null;
+    document.body.classList.remove("ai-resizing");
+    fit();
+  };
+  divider.onkeydown = (e) => {
+    const width = Number(divider.getAttribute("aria-valuenow"));
+    const next = {
+      ArrowLeft: width + 24,
+      ArrowRight: width - 24,
+      Home: 0,
+      End: innerWidth,
+    }[e.key];
+    if (next != null) {
+      e.preventDefault();
+      fit(next, true);
+    }
+  };
+  function visible(value) {
+    drawer.hidden = !value;
+    syncReview();
+    document.body.classList.toggle("ai-panel-open", value);
+    $("#ai-toggle").title = value
+      ? "收起 AI 助手"
+      : "打开 AI 助手，智填账单或查询账本";
+    for (const b of document.querySelectorAll(
+      'button[aria-controls="assistant-drawer"]',
+    ))
+      b.setAttribute("aria-expanded", String(value));
+  }
+  function hide() {
+    chatPanel.close();
+    visible(false);
+    const target = opener?.getClientRects().length ? opener : $("#ai-toggle");
+    target.focus({ preventScroll: true });
+  }
+  function open(panel, trigger) {
+    opener = trigger || $("#ai-toggle");
+    fit();
+    const opening = drawer.hidden;
+    visible(true);
+    if (opening) $("#ai-hide").focus({ preventScroll: true });
+    if (busy) return;
+    if (loaded) {
+      if (mode !== panel) enter(panel);
+      else if (opening && !$("#ai-chat").hidden && !$("#ai-composer").hidden)
+        $("#assistant-text").focus({ preventScroll: true });
+      return;
+    }
     show(panel);
+    paintProposal();
     if (!api?.aiInfo) {
       status("请在 Windows 版拾光账本中连接模型服务。");
       return;
     }
+    const version = bookVersion;
     task(async () => {
       await window.ledgerAgentView.ready();
       await info();
       await history();
-      if (!connection.model) {
+      if (version !== bookVersion) return;
+      loaded = true;
+      if (!connection.model && mode !== "usage") {
         show("config");
         status("请获取可用模型并保存。");
-      }
+      } else if (mode === "usage") await window.ledgerUsage.load();
+    }).then(() => {
+      if (drawer.hidden || busy || document.activeElement !== $("#ai-hide"))
+        return;
+      if (!$("#ai-config").hidden) $("#ai-base").focus({ preventScroll: true });
+      else if (!$("#ai-chat").hidden && !$("#ai-composer").hidden)
+        $("#assistant-text").focus({ preventScroll: true });
     });
   }
-  $("#assistant-open").onclick = () => open("record");
-  $("#assistant-ask").onclick = () => open("ask");
+  $("#ai-toggle").onclick = (e) =>
+    drawer.hidden ? open(mode, e.currentTarget) : hide();
+  $("#ai-hide").onclick = hide;
+  drawer.onkeydown = (e) => {
+    if (e.key === "Escape" && !e.isComposing) {
+      if (e.target === $("#ai-chat-search") && e.target.value) return;
+      e.stopPropagation();
+      if (chatPanel.close()) {
+        $("#ai-chat-history").focus();
+        return;
+      }
+      hide();
+    }
+  };
+  window.addEventListener("ledger-scope-changed", () => {
+    bookVersion++;
+    loaded = false;
+    scope = null;
+    chatId = null;
+    unsent.clear();
+    chatPanel.reset();
+    $("#ai-chat-title").textContent = "新对话";
+    $("#ai-chat-title").title = "";
+    skipped.clear();
+    proposal = null;
+    files = [];
+    drafts = { record: "", ask: "" };
+    $("#assistant-text").value = "";
+    $("#ai-pending").hidden = true;
+    paintConversation([]);
+    paintFiles();
+    paintProposal();
+    syncReview();
+    status("");
+    if (!drawer.hidden && !busy) open(mode, opener);
+  });
   $("#ai-discover").onclick = () =>
     task(async () => {
       const base = $("#ai-base").value.trim();
@@ -473,11 +750,16 @@
       }
       await api.aiConfigure(cfg);
       await info();
+      imageRequestRejected = false;
       show(workMode);
       status("模型设置已保存。");
     });
-  $("#ai-period").onchange = () => task(usage);
+  $("#ai-period").onclick = (e) => {
+    const btn = e.target.closest("[data-days]");
+    if (btn) task(() => window.ledgerUsage.load(Number(btn.dataset.days)));
+  };
   function paintFiles() {
+    syncImageGuidance();
     const area = $("#assistant-images");
     area.replaceChildren();
     for (const f of files) {
@@ -503,7 +785,14 @@
     }
   }
   async function attach(items) {
-    if (busy || loadingFiles) return;
+    if (
+      busy ||
+      loadingFiles ||
+      !$("#ai-chat-library").hidden ||
+      $("#ai-chat").hidden
+    )
+      return;
+    const version = bookVersion;
     loadingFiles++;
     try {
       for (const f of items) {
@@ -516,6 +805,7 @@
             r.onerror = () => reject(Error("图片读取失败"));
             r.readAsDataURL(f);
           });
+          if (version !== bookVersion) return;
           files.push({ name: f.name, image });
         } else if (/\.(csv|txt)$/i.test(f.name)) {
           if (f.size > 400000) throw Error("文本账单过大，请按月份拆分。");
@@ -526,11 +816,12 @@
           } catch {
             text = new TextDecoder("gb18030").decode(bytes);
           }
+          if (version !== bookVersion) return;
           files.push({ name: f.name, text });
         } else throw Error("支持 PNG、JPEG、WebP、CSV、TXT。");
       }
     } catch (e) {
-      status(e.message);
+      if (version === bookVersion) status(e.message);
     } finally {
       loadingFiles--;
       paintFiles();
@@ -556,14 +847,19 @@
     task(async () => {
       if (loadingFiles) throw Error("正在读取附件。");
       if (!api?.aiTurn) throw Error("请在 Windows 版中使用智能体。");
+      const version = bookVersion,
+        expectedScope = scope;
       const text = $("#assistant-text").value.trim(),
-        images = files.filter((f) => f.image).map((f) => f.image),
+        rawImages = files.filter((f) => f.image).map((f) => f.image),
         bill = files
           .filter((f) => f.text)
           .map((f) => f.name + "\n" + f.text)
           .join("\n");
       if (!text && !files.length) throw Error("请输入文字或添加账单。");
+      if (rawImages.length && connection?.image === false)
+        throw Error("当前模型仅支持文字，请切换模型或移除截图。");
       await window.ledgerAgentView.ready();
+      if (version !== bookVersion) return;
       const pending = $("#ai-pending");
       pending.hidden = false;
       pending.replaceChildren(
@@ -575,14 +871,34 @@
       );
       $("#ai-thread").scrollTop = $("#ai-thread").scrollHeight;
       try {
-        await api.aiTurn({ mode, text, images, bill });
+        const images =
+          rawImages.length &&
+          connection?.base &&
+          new URL(connection.base).origin === "https://api.deepseek.com"
+            ? await window.ledgerImages.prepare(rawImages)
+            : rawImages;
+        if (version !== bookVersion) return;
+        await api.aiTurn({
+          mode,
+          text,
+          images,
+          bill,
+          scope: expectedScope,
+          chatId,
+        });
       } catch (e) {
-        await history();
+        if (version !== bookVersion) return;
+        imageRequestRejected =
+          rawImages.length > 0 &&
+          /HTTP\s*(400|413|415|422)\b/i.test(e.message || "");
+        // Keep the provider diagnosis if refreshing the local transcript also fails.
+        await history().catch(() => {});
         throw e;
       } finally {
         pending.hidden = true;
         pending.replaceChildren();
       }
+      if (version !== bookVersion) return;
       drafts[mode] = "";
       $("#assistant-text").value = "";
       files = [];

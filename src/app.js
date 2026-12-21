@@ -261,6 +261,7 @@
     );
   }
   function closeModals() {
+    draftEditor = null;
     $$(".modal-backdrop").forEach((modal) => modal.classList.add("hidden"));
     document.body.style.overflow = "";
     deleteAction = null;
@@ -268,6 +269,22 @@
   window.ledgerAgentView = {
     ready: () => saveQueue,
     categoryName: (id) => category(id)?.name,
+    editDraft(entry, { changes, onSave }) {
+      const entries = new Map(state.entries.map((item) => [item.id, item]));
+      for (const { before, after } of changes) {
+        if (before) entries.delete(before.id);
+        if (after) entries.set(after.id, after);
+      }
+      openEntryForm(entry, {
+        entries: [...entries.values()].filter(
+          (item) => typeof item.date === "string" && item.date,
+        ),
+        preserveMissingCreditAmount: Boolean(
+          entry.credit && entry.credit.amount == null,
+        ),
+        onSave,
+      });
+    },
     applied(next) {
       state = next;
       render();
@@ -281,7 +298,6 @@
   }
   function showPage(next) {
     page = next;
-    $("#ai-actions").hidden = next !== "ledger";
     $$(".nav-item").forEach((item) =>
       item.classList.toggle("active", item.dataset.page === next),
     );
@@ -411,22 +427,27 @@
     const report = Accounting.balances(state.entries, cutoff);
     $("#obligations-cutoff").textContent =
       `截至 ${cutoff} 的全历史累计余额，不受所选月份／年份影响。`;
-    const total = (claims) => sum(claims, (claim) => claim.remaining);
-    $("#obligations-summary").innerHTML = [
-      ["我尚未还清", total(report.claims.filter((c) => c.kind === "borrowed"))],
-      ["别人尚未归还", total(report.claims.filter((c) => c.kind === "lent"))],
-      ["待报销到账", total(report.reimbursements)],
-    ]
-      .map(
-        ([label, amount]) =>
-          `<div><span>${label}</span><strong>${money(amount)}</strong></div>`,
-      )
-      .join("");
     const term = $("#obligations-search").value.trim().toLocaleLowerCase();
     const showSettled = $("#obligations-settled").checked;
     const matches = (claim) =>
       (showSettled || claim.remaining > 0) &&
       `${claim.party} ${claim.description}`.toLocaleLowerCase().includes(term);
+    const summary = [];
+    for (const [listId, kind, label] of [
+      ["payables-list", "borrowed", "我尚未还清"],
+      ["receivables-list", "lent", "别人尚未归还"],
+      ["reimbursements-list", "reimbursable", "待报销到账"],
+    ]) {
+      const claims = report.claims.filter((c) => c.kind === kind);
+      const balance = money(sum(claims, (c) => c.remaining));
+      const button = $(`.obligation-fold[aria-controls="${listId}"]`);
+      const matchCount = term ? `匹配 ${claims.filter(matches).length} 笔 · 全组` : "";
+      button.querySelector(".obligation-fold-balance").textContent =
+        `${matchCount}未结清 ${balance}`;
+      button.style.setProperty("--flow-color", flowColor(kind));
+      summary.push(`<div><span>${label}</span><strong>${balance}</strong></div>`);
+    }
+    $("#obligations-summary").innerHTML = summary.join("");
     const claimHTML = (claim) => {
       const kind = {
         borrowed: "repaid",
@@ -522,44 +543,79 @@
       ),
     );
     $("#analysis-status").textContent =
-      net >= 0 ? "收入高于支出，结余为正" : "支出高于收入，结余为负";
-    $("#trend-title").textContent =
-      analysisPeriod === "month" ? "每周收支" : "每月收支";
-    renderTrend(items);
+      net > 0
+        ? "收入高于支出，结余为正"
+        : net < 0
+          ? "支出高于收入，结余为负"
+          : "实际收支持平";
+    const annual = analysisPeriod === "year";
+    $("#annual-trend-panel").hidden = !annual;
+    $("#weekly-trend-panel").hidden = annual;
+    if (annual) {
+      window.annualTrend.render(
+        $("#annual-trend"),
+        analysisYear,
+        annualMonths(items, originalItems),
+      );
+    } else {
+      renderWeeklyTrend(items);
+    }
     renderDistributionControls("expense", expenses);
     renderDistributionControls("income", incomes);
     renderDistribution("#expense-distribution", expenses, "expense");
     renderDistribution("#income-distribution", incomes, "income");
     renderObligations();
   }
-  function renderTrend(items) {
-    const keys =
-      analysisPeriod === "month"
-        ? Array.from(
-            {
-              length: Math.ceil(
-                new Date(
-                  Number(analysisMonth.slice(0, 4)),
-                  Number(analysisMonth.slice(5)),
-                  0,
-                ).getDate() / 7,
-              ),
-            },
-            (_, i) => i + 1,
-          )
-        : Array.from({ length: 12 }, (_, i) => i + 1);
-    const values = keys.map((key) => {
-      const subset = items.filter((item) =>
-        analysisPeriod === "month"
-          ? Math.ceil(Number(item.date.slice(8, 10)) / 7) === key
-          : Number(item.date.slice(5, 7)) === key,
+  function annualMonths(items, originals) {
+    const months = Array.from({ length: 12 }, (_, i) => {
+      const month = i + 1,
+        prefix = analysisYear + "-" + pad(month);
+      return {
+        label: month + "月",
+        range:
+          prefix +
+          "-01 至 " +
+          prefix +
+          "-" +
+          new Date(analysisYear, month, 0).getDate(),
+        hasRecords: false,
+        income: 0,
+        expense: 0,
+      };
+    });
+    for (const entry of originals)
+      months[Number(entry.date.slice(5, 7)) - 1].hasRecords = true;
+    for (const item of items)
+      months[Number(item.date.slice(5, 7)) - 1][item.type] += cents(
+        item.amount,
+      );
+    return months.map((m) => ({
+      ...m,
+      income: m.income / 100,
+      expense: m.expense / 100,
+      net: (m.income - m.expense) / 100,
+    }));
+  }
+  function renderWeeklyTrend(items) {
+    const lastDay = new Date(
+      Number(analysisMonth.slice(0, 4)),
+      Number(analysisMonth.slice(5)),
+      0,
+    ).getDate();
+    const values = Array.from({ length: Math.ceil(lastDay / 7) }, (_, i) => {
+      const subset = items.filter(
+        (item) => Math.floor((Number(item.date.slice(8, 10)) - 1) / 7) === i,
       );
       return {
-        label: analysisPeriod === "month" ? `第${key}周` : `${key}月`,
+        label: "第" + (i + 1) + "周",
         range:
-          analysisPeriod === "month"
-            ? `${analysisMonth}-${pad((key - 1) * 7 + 1)} 至 ${analysisMonth}-${pad(Math.min(key * 7, new Date(Number(analysisMonth.slice(0, 4)), Number(analysisMonth.slice(5)), 0).getDate()))}`
-            : `${analysisYear}-${pad(key)}-01 至 ${analysisYear}-${pad(key)}-${pad(new Date(analysisYear, key, 0).getDate())}`,
+          analysisMonth +
+          "-" +
+          pad(i * 7 + 1) +
+          " 至 " +
+          analysisMonth +
+          "-" +
+          pad(Math.min((i + 1) * 7, lastDay)),
         income: sum(
           subset.filter((item) => item.type === "income"),
           (item) => item.amount,
@@ -907,9 +963,19 @@
   }
   let categoryColor = CATEGORY_COLORS[0];
   let draftSpecial = [];
+  let draftEditor = null;
+  window.addEventListener("ledger-scope-changed", () => {
+    if (draftEditor) {
+      const picker = $("#claim-picker");
+      if (picker?.open) picker.close();
+      closeModals();
+    }
+  });
   function draftClaims() {
     return Accounting.claims(
-      state.entries.filter((e) => e.id !== $("#entry-id").value),
+      (draftEditor?.entries || state.entries).filter(
+        (e) => e.id !== $("#entry-id").value,
+      ),
     );
   }
   function partyPreferences(group) {
@@ -1067,11 +1133,11 @@
               )
               .map(
                 (c) =>
-                  `<option value="${escapeHTML(c.id)}" ${c.id === part.targetId ? "selected" : ""}>${escapeHTML(c.party || "未指定单位")} · ${c.date} · ${escapeHTML(c.description)} · 待结算 ${money(c.remaining)}</option>`,
+                  `<option value="${escapeHTML(c.id)}" ${c.id === part.targetId ? "selected" : ""}>${escapeHTML(c.party || "未指定单位")} · ${escapeHTML(c.date)} · ${escapeHTML(c.description)} · 待结算 ${money(c.remaining)}</option>`,
               )
               .join("")
           : "";
-        return `<div class="special-row" style="--flow-color:${flowColor(part.kind)}" data-special-index="${index}"><div class="special-row-head"><strong>${flowBadge(part.kind)}</strong><button type="button" class="delete-action" data-remove-special="${index}" aria-label="移除${tag.name}明细">移除</button></div>${tag.target ? `<div class="field"><label>关联原始账目 <em>*</em><select data-special-field="targetId" aria-label="${tag.name}关联原始账目"><option value="">请选择（可跨月关联）</option>${options}</select></label></div>` : ""}<div class="field-grid"><div class="field"><label>${tag.party}<input data-special-field="party" value="${escapeHTML(part.party)}" maxlength="60" list="${part.kind.startsWith("reimburs") ? "reimbursement" : "debt"}-suggestions" data-party-group="${part.kind.startsWith("reimburs") ? "reimbursement" : "debt"}" ${tag.target && claims.find((c) => c.id === part.targetId)?.party ? "readonly" : ""} placeholder="${part.kind === "reimbursable" ? "例如：公司差旅" : "名称需与之前保持一致"}" aria-label="${tag.name}对方"></label></div><div class="field"><label>金额 <em>*</em><input data-special-field="amount" type="number" min="${part.principal !== undefined ? 0 : 0.01}" max="1000000000" step="0.01" value="${part.amount ?? ""}" aria-label="${tag.name}金额"></label></div></div>${tag.target && part.targetId ? `<label class="close-balance"><input type="checkbox" data-close-balance ${part.principal !== undefined ? "checked" : ""}> 按实收／实付结清此笔</label>` : ""}</div>`;
+        return `<div class="special-row" style="--flow-color:${flowColor(part.kind)}" data-special-index="${index}"><div class="special-row-head"><strong>${flowBadge(part.kind)}</strong><button type="button" class="delete-action" data-remove-special="${index}" aria-label="移除${tag.name}明细">移除</button></div>${tag.target ? `<div class="field"><label>关联原始账目 <em>*</em><select data-special-field="targetId" aria-label="${tag.name}关联原始账目"><option value="">请选择（可跨月关联）</option>${options}</select></label></div>` : ""}<div class="field-grid"><div class="field"><label>${tag.party}<input data-special-field="party" value="${escapeHTML(part.party)}" maxlength="60" list="${part.kind.startsWith("reimburs") ? "reimbursement" : "debt"}-suggestions" data-party-group="${part.kind.startsWith("reimburs") ? "reimbursement" : "debt"}" ${tag.target && claims.find((c) => c.id === part.targetId)?.party ? "readonly" : ""} placeholder="${part.kind === "reimbursable" ? "例如：公司差旅" : "名称需与之前保持一致"}" aria-label="${tag.name}对方"></label></div><div class="field"><label>金额 <em>*</em><input data-special-field="amount" type="number" min="${part.principal !== undefined ? 0 : 0.01}" max="1000000000" step="0.01" value="${escapeHTML(part.amount)}" aria-label="${tag.name}金额"></label></div></div>${tag.target && part.targetId ? `<label class="close-balance"><input type="checkbox" data-close-balance ${part.principal !== undefined ? "checked" : ""}> 按实收／实付结清此笔</label>` : ""}</div>`;
       })
       .reverse()
       .join("");
@@ -1079,22 +1145,29 @@
     renderSplitPreview();
   }
   function readEntrySpecial() {
-    return draftSpecial.map((part) => ({
-      ...part,
-      party: part.party.trim(),
-      amount: Number(part.amount),
-    }));
+    return draftSpecial.map((part) => {
+      const row = { ...part, party: (part.party || "").trim() };
+      if (draftEditor && (part.amount == null || part.amount === ""))
+        delete row.amount;
+      else row.amount = Number(part.amount);
+      return row;
+    });
   }
   function draftCredit() {
-    return $("#entry-type").value === "expense" &&
-      $("#entry-credit-enabled").checked
-      ? {
-          party: $("#entry-credit-party").value.trim(),
-          amount: Number(
-            $("#entry-credit-amount").value || $("#entry-amount").value,
-          ),
-        }
-      : undefined;
+    if (
+      !$("#entry-credit-enabled").checked ||
+      $("#entry-type").value === "income"
+    )
+      return undefined;
+    const credit = { party: $("#entry-credit-party").value.trim() };
+    const explicit = $("#entry-credit-amount").value;
+    const amount =
+      explicit ||
+      (draftEditor?.preserveMissingCreditAmount
+        ? ""
+        : $("#entry-amount").value);
+    if (amount !== "") credit.amount = Number(amount);
+    return credit;
   }
   function renderSplitPreview() {
     const amount = numeric(
@@ -1102,6 +1175,10 @@
       draftSpecial.some((p) => p.principal !== undefined),
     );
     const preview = $("#entry-split-preview");
+    if (draftEditor && !$("#entry-type").value) {
+      preview.textContent = "选择收支类型后，会显示自动拆分结果。";
+      return;
+    }
     if (amount === null) {
       preview.textContent = "填入总金额后，会显示自动拆分结果。";
       return;
@@ -1137,8 +1214,10 @@
       kind,
       party: claim?.party || "",
       amount:
-        claim?.remaining ??
-        Math.max(0, round(Number($("#entry-amount").value || 0) - used)),
+        draftEditor && !claim && !$("#entry-amount").value
+          ? ""
+          : (claim?.remaining ??
+            Math.max(0, round(Number($("#entry-amount").value || 0) - used))),
       ...(Accounting.TAGS[kind].target ? { targetId: claim?.id || "" } : {}),
     });
     renderSpecialRows();
@@ -1147,7 +1226,8 @@
     row?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }
   function setEntryType(type) {
-    if ($("#entry-type").value !== type) {
+    const selectedCategory = $("#entry-category").value;
+    if ($("#entry-type").value && $("#entry-type").value !== type) {
       draftSpecial = [];
       $("#entry-credit-enabled").checked = false;
     }
@@ -1155,24 +1235,59 @@
     $$("[data-entry-type]").forEach((button) =>
       button.classList.toggle("active", button.dataset.entryType === type),
     );
-    const items = state.categories.filter((item) => item.type === type);
-    $("#entry-category").innerHTML = items
-      .map(
-        (item) =>
-          `<option value="${escapeHTML(item.id)}">${escapeHTML(item.name)}</option>`,
-      )
-      .join("");
+    const items = state.categories.filter(
+      (item) => !type || item.type === type,
+    );
+    $("#entry-category").innerHTML =
+      (draftEditor ? '<option value="">请选择类别</option>' : "") +
+      items
+        .map(
+          (item) =>
+            `<option value="${escapeHTML(item.id)}">${escapeHTML(item.name)}</option>`,
+        )
+        .join("");
+    if (selectedCategory && items.some((c) => c.id === selectedCategory))
+      $("#entry-category").value = selectedCategory;
     renderSpecialRows();
   }
   function openEntry(id = null) {
-    const item = state.entries.find((entry) => entry.id === id);
-    $("#entry-form").reset();
+    openEntryForm(state.entries.find((entry) => entry.id === id));
+  }
+  function openEntryForm(item, editor = null) {
+    draftEditor = editor;
+    const form = $("#entry-form"),
+      submit = form.querySelector("button[type=submit]");
+    form.reset();
+    form.noValidate = Boolean(editor);
+    submit.disabled = false;
+    submit.textContent = editor ? "保存草稿" : "保存账目";
+    $("#entry-modal .eyebrow").textContent = editor
+      ? "待补全的字段可以留空"
+      : "NEW ENTRY";
+    $("#entry-credit-amount").placeholder = editor?.preserveMissingCreditAmount
+      ? "待补全的信用付款金额"
+      : "默认本笔全部金额";
     draftSpecial = [];
     $("#entry-id").value = item?.id || "";
-    $("#entry-modal-title").textContent = item ? "编辑账目" : "记一笔";
-    setEntryType(item?.type || "expense");
+    $("#entry-modal-title").textContent = editor
+      ? "编辑草稿"
+      : item
+        ? "编辑账目"
+        : "记一笔";
+    setEntryType(item?.type || (editor ? "" : "expense"));
     $("#entry-amount").value = item?.amount ?? "";
-    $("#entry-date").value = item?.date || today();
+    $("#entry-date").value = item?.date || (editor ? "" : today());
+    if (
+      editor &&
+      item?.categoryId &&
+      !Array.from($("#entry-category").options).some(
+        (o) => o.value === item.categoryId,
+      )
+    ) {
+      $("#entry-category").add(
+        new Option("待核对 · " + item.categoryId, item.categoryId),
+      );
+    }
     $("#entry-category").value =
       item?.categoryId || $("#entry-category").options[0]?.value || "";
     $("#entry-description").value = item?.description || "";
@@ -1180,7 +1295,8 @@
     $("#entry-credit-enabled").checked = Boolean(item?.credit);
     $("#entry-credit-party").value = item?.credit?.party || "";
     $("#entry-credit-amount").value = item?.credit?.amount ?? "";
-    const legacy = item && Accounting.legacyKind(item, state.categories);
+    const legacy =
+      !editor && item && Accounting.legacyKind(item, state.categories);
     if (legacy)
       draftSpecial.push({
         id: uid(),
@@ -1480,11 +1596,22 @@
     });
   });
   $("#entry-date").addEventListener("change", renderSpecialRows);
-  $("#entry-credit-enabled").addEventListener("change", renderSpecialRows);
+  $("#entry-credit-enabled").addEventListener("change", () => {
+    if (draftEditor) {
+      draftEditor.preserveMissingCreditAmount = false;
+      $("#entry-credit-amount").placeholder = "默认本笔全部金额";
+    }
+    renderSpecialRows();
+  });
   ["#entry-amount", "#entry-credit-party", "#entry-credit-amount"].forEach(
     (selector) => $(selector).addEventListener("input", renderSplitPreview),
   );
   $("#entry-category").addEventListener("change", () => {
+    const selectedCategory = $("#entry-category").value;
+    if (draftEditor && !$("#entry-type").value && selectedCategory) {
+      setEntryType(category(selectedCategory).type);
+      $("#entry-category").value = selectedCategory;
+    }
     if (draftSpecial.length) return;
     const kind = Accounting.legacyKind(
       { categoryId: $("#entry-category").value, type: $("#entry-type").value },
@@ -1518,22 +1645,57 @@
       $("#entry-amount").value,
       draftSpecial.some((p) => p.principal !== undefined),
     );
-    if (amount === null) return toast("请输入大于 0 且最多两位小数的金额。");
     const type = $("#entry-type").value,
       categoryId = $("#entry-category").value;
+    const entry = { id: $("#entry-id").value || uid() };
+    if (type) entry.type = type;
+    if (amount !== null) entry.amount = amount;
+    if ($("#entry-date").value) entry.date = $("#entry-date").value;
+    if (categoryId) {
+      entry.categoryId = categoryId;
+      entry.color = category(categoryId)?.color;
+    }
+    const description = $("#entry-description").value.trim();
+    if (description) entry.description = description;
+    if (draftSpecial.length) entry.special = readEntrySpecial();
+    const credit = draftCredit();
+    if (credit) entry.credit = credit;
+    if (draftEditor) {
+      const editor = draftEditor,
+        submit = $("#entry-form button[type=submit]");
+      if (submit.disabled) return;
+      const invalid = [
+        ...$("#entry-form").querySelectorAll(
+          "input[type=number], input[type=date]",
+        ),
+      ].find(
+        (input) =>
+          input.validity.badInput || (input.value && !input.validity.valid),
+      );
+      if (invalid) {
+        invalid.reportValidity();
+        return;
+      }
+      if ($("#entry-amount").value && amount === null)
+        return toast("请输入有效的账目金额。");
+      submit.disabled = true;
+      try {
+        await editor.onSave(entry);
+        if (draftEditor === editor) {
+          closeModals();
+          toast("已更新草稿");
+        }
+      } catch (error) {
+        if (draftEditor === editor)
+          toast(error.message || "草稿保存失败，请重试。");
+      } finally {
+        if (draftEditor === editor || !draftEditor) submit.disabled = false;
+      }
+      return;
+    }
+    if (amount === null) return toast("请输入大于 0 且最多两位小数的金额。");
     if (!categoryId || category(categoryId)?.type !== type)
       return toast("请先创建对应类型的类别。");
-    const entry = {
-      id: $("#entry-id").value || uid(),
-      type,
-      amount,
-      date: $("#entry-date").value,
-      categoryId,
-      description: $("#entry-description").value.trim(),
-      color: category(categoryId).color,
-    };
-    if (draftSpecial.length) entry.special = readEntrySpecial();
-    if (draftCredit()) entry.credit = draftCredit();
     if (!entry.description) return toast("请填写事项描述。");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.date))
       return toast("请选择有效日期。");
@@ -1577,6 +1739,13 @@
   $("#obligations-search").addEventListener("input", renderObligations);
   $("#obligations-settled").addEventListener("change", renderObligations);
   $(".obligations-panel").addEventListener("click", (event) => {
+    const fold = event.target.closest(".obligation-fold");
+    if (fold) {
+      const list = document.getElementById(fold.getAttribute("aria-controls"));
+      list.hidden = !list.hidden;
+      fold.setAttribute("aria-expanded", String(!list.hidden));
+      return;
+    }
     const edit = event.target.closest("[data-obligation-edit]");
     if (edit) return openEntry(edit.dataset.obligationEdit);
     const button = event.target.closest("[data-settle]");
@@ -1811,6 +1980,7 @@
       const restored = await window.ledgerApi.importBackup();
       if (!restored) return;
       state = restored;
+      window.dispatchEvent(new Event("ledger-scope-changed"));
       render();
       toast("备份已导入");
     } catch (error) {
@@ -1834,6 +2004,7 @@
       const result = await window.ledgerApi.moveLedger();
       if (!result) return;
       updateStorageInfo(result.info);
+      window.dispatchEvent(new Event("ledger-scope-changed"));
       toast("账本已迁移；旧文件夹仍保留在原位置");
     } catch (error) {
       toast(`迁移失败：${error.message}`);
@@ -1847,6 +2018,7 @@
       state = result.state;
       render();
       updateStorageInfo(result.info);
+      window.dispatchEvent(new Event("ledger-scope-changed"));
       toast("已切换到账本文件夹，原账本未被覆盖");
     } catch (error) {
       toast(`切换失败：${error.message}`);
@@ -1873,6 +2045,7 @@
           if (!result) return;
           state = result.state;
           updateStorageInfo(result.info);
+          window.dispatchEvent(new Event("ledger-scope-changed"));
           render();
           overlay.remove();
           showPage("settings");

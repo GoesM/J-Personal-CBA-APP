@@ -1,0 +1,43 @@
+.obligations-panel .obligation-fold-heading {
+  margin: 18px 0 10px;
+}
+
+.obligation-fold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 8px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 15px;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--flow-color);
+  border-radius: 9px;
+  background: #f8faf7;
+  color: var(--ink);
+  text-align: left;
+}
+
+.obligation-fold:hover {
+  background: #eff4ee;
+}
+
+.obligation-fold-balance {
+  color: #546759;
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.obligation-fold::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.obligation-fold[aria-expanded="false"]::after {
+  transform: rotate(-45deg);
+}
