@@ -4,6 +4,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { LedgerStore, validateState } = require("../desktop/storage.cjs");
+const Accounting = require("../src/accounting.js");
 
 const baseline = () => ({
   schemaVersion: 2,
@@ -80,6 +81,71 @@ test("往来拆分和跨日结算随账本保存、导出、导入；关联校�
   invalid.entries[1].amount = 15;
   await assert.rejects(store.save(invalid), /累计/);
   assert.deepEqual((await store.load()).entries, state.entries);
+});
+
+test("先到账后支出的报销可跨年保存与恢复，按实际日期统计并限制累计核销金额", async (t) => {
+  const { root, temp } = await isolated(t, "cba-prepaid-reimbursement-");
+  const state = baseline();
+  state.categories.push({
+    id: "income",
+    name: "收入",
+    type: "income",
+    color: "#87ad8f",
+    icon: "收",
+  });
+  const expense = state.entries[0];
+  expense.date = "2027-01-02";
+  expense.special = [
+    { id: "meal", kind: "reimbursable", party: "项目组", amount: 20 },
+  ];
+  const receipt = {
+    id: "receipt",
+    date: "2026-12-30",
+    type: "income",
+    categoryId: "income",
+    description: "预付餐费",
+    amount: 15.25,
+    color: "#87ad8f",
+    special: [
+      {
+        id: "prepaid",
+        kind: "reimbursed",
+        party: "项目组",
+        targetId: "meal",
+        amount: 15.25,
+      },
+    ],
+  };
+  state.entries.unshift(receipt);
+  const store = new LedgerStore(root);
+  await store.save(state);
+  const reopened = await new LedgerStore(root).load();
+  assert.deepEqual(reopened.entries, state.entries);
+  const beforeExpense = Accounting.balances(reopened.entries, "2026-12-31");
+  assert.deepEqual(beforeExpense.reimbursements, []);
+  const [claim] = Accounting.balances(
+    reopened.entries,
+    expense.date,
+  ).reimbursements;
+  assert.equal(claim.remaining, 4.75);
+  assert.equal(claim.settlements[0].date, receipt.date);
+  assert.deepEqual(reopened.entries.flatMap(Accounting.ordinaryEntries), []);
+  assert.equal(Accounting.flowTotals([receipt]).totals.reimbursed, 15.25);
+  assert.equal(Accounting.flowTotals([expense]).totals.reimbursable, 20);
+  const backup = path.join(temp, "prepaid.json");
+  await store.exportTo(backup);
+  const imported = new LedgerStore(path.join(temp, "imported"));
+  await imported.importFrom(backup);
+  assert.deepEqual((await imported.load()).entries, state.entries);
+  const extra = structuredClone(receipt);
+  extra.id = "extra";
+  extra.date = "2027-01-03";
+  extra.special[0].id = "extra-part";
+  extra.amount = extra.special[0].amount = 4.76;
+  await assert.rejects(
+    store.save({ ...state, entries: [...state.entries, extra] }),
+    /累计/,
+  );
 });
 
 test("按日拆分，只改动相关日期并保留旧版", async (t) => {

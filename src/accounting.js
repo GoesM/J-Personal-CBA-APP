@@ -115,6 +115,9 @@
     100;
   // amount is the cash assigned to this detail; principal is the balance cleared.
   const principalOf = (part) => part.principal ?? part.amount;
+  // An advance reimbursement can arrive before the expense it covers.
+  const canSettleOn = (claim, date) =>
+    claim.kind === "reimbursable" || claim.date <= date;
   const adjustmentCategories = ["income", "expense"].map((type) => ({
     id: "settlement:" + type,
     type,
@@ -302,8 +305,8 @@
           !(target.kind === "reimbursable" && target.party === "")
         )
           throw new Error("还款、收回或报销的对方必须与原始账目一致。");
-        if (entry.date < target.date)
-          throw new Error("结算日期不能早于原始账目日期。");
+        if (!canSettleOn(target, entry.date))
+          throw new Error("债务结算日期不能早于原始账目日期。");
         const paid =
           (settled.get(part.targetId) || 0) + cents(principalOf(part));
         if (paid > cents(target.amount)) {
@@ -444,6 +447,7 @@
     TAGS,
     FLOW_CATEGORIES,
     principalOf,
+    canSettleOn,
     adjustment,
     adjustmentCategories,
     ordinaryEntries,

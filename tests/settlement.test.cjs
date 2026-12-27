@@ -133,6 +133,7 @@ test("多选搜索保留选择，实付分摊至分，保存重开可编辑；�
     "../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js",
     "assistant-usage.js",
     "assistant-chats.js",
+    "assistant-review.js",
     "assistant.js",
     "app.js",
   ])
@@ -253,6 +254,7 @@ test("侧栏渲染历史回复，收起保留输入，切换账本清除旧草�
     for (const file of [
       "../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js",
       "assistant-chats.js",
+      "assistant-review.js",
       "assistant.js",
     ])
       w.eval(source(file));

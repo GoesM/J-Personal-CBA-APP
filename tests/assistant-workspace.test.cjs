@@ -74,6 +74,7 @@ test("切换聊天保留各自的待发送材料与勾选，清空需确认，�
     "../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js",
     "assistant-workspace.js",
     "assistant-chats.js",
+    "assistant-review.js",
     "assistant.js",
   ])
     w.eval(source(file));
@@ -166,7 +167,7 @@ test("智填可以边对话边编辑不完整草稿，多轮保留勾选，只�
   };
   const rows = () =>
     Array.from(w.document.querySelectorAll("#ai-proposal article"));
-  w.LedgerAccounting = { TAGS: { recovered: { name: "债务（收回）" } } };
+  w.eval(source("accounting.js"));
   w.ledgerAgentView = {
     ready: async () => {},
     categoryName: (id) =>
@@ -217,6 +218,7 @@ test("智填可以边对话边编辑不完整草稿，多轮保留勾选，只�
     for (const file of [
       "../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js",
       "assistant-chats.js",
+      "assistant-review.js",
       "assistant.js",
     ])
       w.eval(source(file));
@@ -266,6 +268,8 @@ test("智填可以边对话边编辑不完整草稿，多轮保留勾选，只�
     assert.deepEqual(seenByNextTurn, edited);
     assert.equal(applied, 0);
     assert.match(rows()[0].textContent, /同事还款/);
+    q("#ai-review-preview").click();
+    assert.equal(applied, 0);
     q("#ai-apply").click();
     await nextFrame();
     assert.equal(applied, 1);
@@ -336,6 +340,7 @@ test("截图请求失败后可带着原文、原图和草稿切换模型，已�
     for (const file of [
       "../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js",
       "assistant-chats.js",
+      "assistant-review.js",
       "assistant.js",
     ])
       w.eval(source(file));

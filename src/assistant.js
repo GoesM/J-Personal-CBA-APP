@@ -21,9 +21,7 @@
   let imageRequestRejected = false;
   let files = [],
     drafts = { record: "", ask: "" };
-  let workMode = "record",
-    renderedProposal;
-  let skipped = new Set();
+  let workMode = "record";
   const unsent = new Map();
   let bookVersion = 0;
   let loaded = false,
@@ -38,6 +36,12 @@
     getScope: () => scope,
     markdown,
   });
+  const review = window.createDraftReview({
+    edit: editRow,
+    save: saveReview,
+    refresh: syncReview,
+    send: () => $("#ai-send").click(),
+  });
   $("#ai-history").addEventListener("click", (event) => {
     const link = event.target.closest(".ai-markdown a[href]");
     if (!link) return;
@@ -49,10 +53,7 @@
     document.body.classList.toggle("ai-draft-open", active);
     $("#ai-draft-workspace").hidden = !active;
     const rows = proposal?.changes || [];
-    const pending = rows.filter((c) => c.issue).length;
-    $("#ai-draft-summary").textContent = rows.length
-      ? rows.length + " 项" + (pending ? " · " + pending + " 项待补充" : "")
-      : "暂无草稿";
+    review.sync(busy);
     $("#ai-composer").hidden = false;
     $("#ai-review-actions").hidden = !rows.length;
     if (mode === "record") {
@@ -61,22 +62,11 @@
         ? "补充或调整草稿"
         : "你的处理要求";
       $("#assistant-text").placeholder = rows.length
-        ? "例如：第二笔是替同事垫付的，金额改为 25 元。"
-        : "例如：识别这张月付账单，核对已有订单，再准备还款记录。";
+        ? "例如：W03 中替同事垫付 25 元，其他按草稿。"
+        : "例如：整理这周的账单，按平台核对，找出需要我确认的项目。";
     }
-    const count = $("#ai-proposal").querySelectorAll(
-      "[data-select]:checked",
-    ).length;
-    $("#ai-apply").textContent = "确认写入 " + count + " 项";
-    $("#ai-apply").disabled = busy || !count;
     $("#ai-discard").hidden = !rows.length;
     $("#ai-discard").disabled = busy;
-    for (const check of $("#ai-proposal").querySelectorAll("[data-select]")) {
-      check.disabled =
-        busy || Boolean(rows[Number(check.dataset.select)]?.issue);
-    }
-    for (const button of $("#ai-proposal").querySelectorAll(".ai-draft-edit"))
-      button.disabled = busy;
   }
   const buttons = [...drawer.querySelectorAll("[data-mode]")];
   const priceFields = ["input", "cached", "output"];
@@ -201,21 +191,25 @@
     if (scope !== next.scope) unsent.clear();
     else if (chatId && chatId !== next.chatId) {
       if (mode === workMode) drafts[mode] = $("#assistant-text").value;
-      if (drafts.record || drafts.ask || files.length || skipped.size)
-        unsent.set(chatId, { drafts, files, skipped, imageRequestRejected });
+      if (drafts.record || drafts.ask || files.length || review.hasBuffer())
+        unsent.set(chatId, {
+          drafts,
+          files,
+          review: review.buffer(),
+          imageRequestRejected,
+        });
     }
     if (scope !== next.scope || chatId !== next.chatId) {
       scope = next.scope;
       chatId = next.chatId;
       const buffered = unsent.get(chatId);
       unsent.delete(chatId);
-      skipped = buffered?.skipped || new Set();
+      review.reset(buffered?.review);
       drafts = buffered?.drafts || { record: "", ask: "" };
       files = buffered?.files || [];
       imageRequestRejected = buffered?.imageRequestRejected || false;
       $("#assistant-text").value = drafts[workMode];
       paintFiles();
-      renderedProposal = null;
       $("#ai-proposal").scrollTop = 0;
     }
     $("#ai-chat-title").textContent = next.title || "新对话";
@@ -254,58 +248,17 @@
     if ($("#ai-chat-library").hidden) $("#assistant-text").focus();
     else $("#ai-chat-search").focus();
   }
-  function categoryLabel(entry) {
-    return (
-      window.ledgerAgentView?.categoryName(entry.categoryId) || "类别待补充"
-    );
-  }
-  function amountLabel(amount) {
-    return Number.isFinite(amount)
-      ? "¥ " +
-          amount.toLocaleString("zh-CN", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          })
-      : "金额待补充";
-  }
-  function flowLines(entry) {
-    const lines = [];
-    for (const part of entry.special || []) {
-      if (!part) continue;
-      lines.push(
-        [
-          window.LedgerAccounting.TAGS[part.kind]?.name || "往来类型待补充",
-          part.party,
-          amountLabel(part.amount),
-          part.principal == null
-            ? null
-            : "核销本金 " + amountLabel(part.principal),
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      );
-    }
-    if (entry.credit)
-      lines.unshift(
-        ["信用付款", entry.credit.party, amountLabel(entry.credit.amount)]
-          .filter(Boolean)
-          .join(" · "),
-      );
-    return lines;
-  }
-  function details(entry) {
-    const type =
-      { expense: "支出", income: "收入" }[entry.type] || "收支类型待补充";
-    const lines = [
-      entry.description || "事项待补充",
-      [
-        entry.date || "日期待补充",
-        type,
-        categoryLabel(entry),
-        amountLabel(entry.amount),
-      ].join(" · "),
-    ];
-    return [...lines, ...flowLines(entry)].join("\n");
+  function saveReview(edits) {
+    if (busy || !proposal) return;
+    const version = bookVersion,
+      id = proposal.id;
+    return task(async () => {
+      const next = await api.aiSaveDraft({ scope, chatId, id, edits });
+      if (version !== bookVersion || id !== proposal?.id) return;
+      proposal = next;
+      paintProposal();
+      if (!$("#ai-chat-library").hidden) await chatPanel.refresh();
+    });
   }
   function editRow(change, index) {
     if (busy) return;
@@ -346,104 +299,12 @@
     });
   }
   function paintProposal() {
-    const area = $("#ai-proposal");
-    // A revision id changes for both model updates and manual edits.
-    if (renderedProposal === proposal?.id && area.childElementCount) return;
-    renderedProposal = proposal?.id;
-    area.replaceChildren();
-    const rows = proposal?.changes || [];
-    const liveIds = new Set(rows.map((c) => (c.after || c.before).id));
-    for (const id of skipped) if (!liveIds.has(id)) skipped.delete(id);
-    if (!rows.length) {
-      const prompt = el(
-        "p",
-        "在右侧描述收付款，或添加一张账单截图。第一份草稿会显示在这里。",
-      );
-      prompt.className = "ai-draft-empty";
-      area.append(prompt);
-      return;
-    }
-    rows.forEach((change, index) => {
-      const entry = change.after || change.before;
-      const card = el("article", ""),
-        head = el("label", "");
-      head.className = "ai-draft-head";
-      card.dataset.index = index;
-      const check = document.createElement("input");
-      check.type = "checkbox";
-      check.dataset.select = index;
-      check.checked = !change.issue && !skipped.has(entry.id);
-      check.disabled = Boolean(change.issue) || busy;
-      check.setAttribute("aria-label", "写入第 " + (index + 1) + " 项");
-      const op = change.before ? (change.after ? "修改" : "删除") : "新增";
-      head.append(
-        check,
-        el("span", op),
-        el("strong", entry.description || "待补充事项"),
-        el("b", amountLabel(entry.amount)),
-      );
-      const meta = el(
-        "p",
-        [
-          entry.date || "日期待补充",
-          { expense: "支出", income: "收入" }[entry.type] || "收支类型待补充",
-          categoryLabel(entry),
-        ].join(" · "),
-      );
-      meta.className = "ai-draft-meta";
-      card.append(head, meta);
-      if (change.issue) {
-        const hint = el("p", change.issue);
-        hint.className = "ai-draft-issue";
-        card.append(hint);
-      }
-      const flows = flowLines(entry);
-      if (flows.length) {
-        const list = el("ul", "");
-        list.className = "ai-draft-flows";
-        for (const line of flows.slice(0, 3)) list.append(el("li", line));
-        card.append(list);
-        if (flows.length > 3) {
-          const more = el("details", "");
-          more.append(el("summary", "其余 " + (flows.length - 3) + " 项往来"));
-          const rest = el("ul", "");
-          rest.className = "ai-draft-flows";
-          for (const line of flows.slice(3)) rest.append(el("li", line));
-          more.append(rest);
-          card.append(more);
-        }
-      }
-      if (change.before && change.after) {
-        const body = el("details", "");
-        body.append(
-          el("summary", "对照原账目"),
-          el("pre", details(change.before)),
-        );
-        card.append(body);
-      }
-      if (change.after) {
-        const edit = el("button", "编辑草稿");
-        edit.type = "button";
-        edit.className = "secondary-button ai-draft-edit";
-        edit.setAttribute("aria-label", "编辑第 " + (index + 1) + " 项草稿");
-        edit.onclick = () => editRow(change, index);
-        card.append(edit);
-      }
-      card.classList.toggle("skipped", skipped.has(entry.id));
-      check.onchange = () => {
-        if (check.checked) skipped.delete(entry.id);
-        else skipped.add(entry.id);
-        card.classList.toggle("skipped", !check.checked);
-        syncReview();
-      };
-      area.append(card);
-    });
+    review.render(proposal);
   }
   $("#ai-apply").onclick = () =>
     task(async () => {
-      const items = [
-        ...$("#ai-proposal").querySelectorAll("[data-select]:checked"),
-      ].map((check) => ({ index: Number(check.dataset.select) }));
+      const selection = review.confirmedSelection();
+      if (!selection) return;
       const version = bookVersion,
         id = proposal.id;
       const workspace = $(".app-shell");
@@ -451,7 +312,7 @@
       try {
         await window.ledgerAgentView.ready();
         if (version !== bookVersion) return;
-        const next = await api.aiApply({ scope, chatId, id, items });
+        const next = await api.aiApply({ scope, chatId, id, ...selection });
         if (version !== bookVersion) return;
         window.ledgerAgentView.applied(next);
       } finally {
@@ -461,7 +322,7 @@
       if (version === bookVersion)
         status(
           "已写入 " +
-            items.length +
+            selection.items.length +
             " 项" +
             (proposal ? "，其余草稿可继续编辑。" : "。"),
         );
@@ -474,7 +335,7 @@
       const version = bookVersion;
       await api.aiDiscard({ scope, chatId, id });
       if (version !== bookVersion) return;
-      skipped.clear();
+      review.reset();
       proposal = null;
       paintProposal();
       syncReview();
@@ -692,7 +553,7 @@
     chatPanel.reset();
     $("#ai-chat-title").textContent = "新对话";
     $("#ai-chat-title").title = "";
-    skipped.clear();
+    review.reset();
     proposal = null;
     files = [];
     drafts = { record: "", ask: "" };
@@ -849,13 +710,18 @@
       if (!api?.aiTurn) throw Error("请在 Windows 版中使用智能体。");
       const version = bookVersion,
         expectedScope = scope;
-      const text = $("#assistant-text").value.trim(),
+      const feedback = mode === "record" ? review.feedback() : "";
+      const text = [$("#assistant-text").value.trim(), feedback]
+          .filter(Boolean)
+          .join("\n"),
         rawImages = files.filter((f) => f.image).map((f) => f.image),
         bill = files
           .filter((f) => f.text)
           .map((f) => f.name + "\n" + f.text)
           .join("\n");
       if (!text && !files.length) throw Error("请输入文字或添加账单。");
+      if (text.length > 12000)
+        throw Error("修改意见和说明合计超过 12,000 字，请分次发送。");
       if (rawImages.length && connection?.image === false)
         throw Error("当前模型仅支持文字，请切换模型或移除截图。");
       await window.ledgerAgentView.ready();
@@ -899,11 +765,14 @@
         pending.replaceChildren();
       }
       if (version !== bookVersion) return;
+      if (mode === "record") review.sent();
       drafts[mode] = "";
       $("#assistant-text").value = "";
       files = [];
       paintFiles();
       await history();
+      if (mode === "record" && version === bookVersion)
+        $("#ai-show-draft").click();
       status("");
     });
 })();

@@ -269,9 +269,13 @@
   window.ledgerAgentView = {
     ready: () => saveQueue,
     categoryName: (id) => category(id)?.name,
+    categories: () => state.categories,
+    creditParties: () => partyChoices("credit"),
+    entries: () => state.entries,
     editDraft(entry, { changes, onSave }) {
       const entries = new Map(state.entries.map((item) => [item.id, item]));
-      for (const { before, after } of changes) {
+      for (const { before, after, review } of changes) {
+        if (review?.skipReason) continue;
         if (before) entries.delete(before.id);
         if (after) entries.set(after.id, after);
       }
@@ -1122,7 +1126,7 @@
               .filter(
                 (c) =>
                   c.kind === tag.target &&
-                  (c.date <= $("#entry-date").value ||
+                  (Accounting.canSettleOn(c, $("#entry-date").value) ||
                     c.id === part.targetId) &&
                   (c.id === part.targetId ||
                     !draftSpecial.some(
@@ -1503,7 +1507,7 @@
       const claims = draftClaims().filter(
         (c) =>
           c.kind === Accounting.TAGS[kind].target &&
-          c.date <= date &&
+          Accounting.canSettleOn(c, date) &&
           c.remaining > 0 &&
           !draftSpecial.some((p) => p.targetId === c.id),
       );

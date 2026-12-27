@@ -17,6 +17,7 @@
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./obligation-fold.css" />
     <link rel="stylesheet" href="./assistant-chats.css" />
+    <link rel="stylesheet" href="./assistant-review.css" />
     <script defer src="./accounting.js"></script>
     <script defer src="./annual-trend.js"></script>
     <script defer src="./ledger-tools.js"></script>
@@ -28,6 +29,7 @@
     <script defer src="./assistant-usage.js"></script>
     <script defer src="./assistant-workspace.js"></script>
     <script defer src="./assistant-chats.js"></script>
+    <script defer src="./assistant-review.js"></script>
     <script defer src="./assistant.js"></script>
     <script defer src="./app.js"></script>
   </head>
@@ -120,8 +122,30 @@
             </button>
           </header>
           <div id="ai-proposal" role="region" aria-label="待核对的账目"></div>
+          <section id="ai-review-result" aria-label="写入预览" hidden></section>
+          <p id="ai-review-error" role="alert" hidden></p>
           <footer id="ai-review-actions" hidden>
-            <button id="ai-apply" type="button" class="primary-button">
+            <span id="ai-review-count" role="status"></span>
+            <button
+              id="ai-review-send"
+              type="button"
+              class="secondary-button"
+              hidden
+            >
+              发给 AI 调整
+            </button>
+            <button id="ai-review-preview" type="button" class="primary-button">
+              预览写入
+            </button>
+            <button
+              id="ai-review-back"
+              type="button"
+              class="secondary-button"
+              hidden
+            >
+              返回核对
+            </button>
+            <button id="ai-apply" type="button" class="primary-button" hidden>
               确认写入
             </button>
           </footer>

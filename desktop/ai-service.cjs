@@ -2,6 +2,8 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const DEFAULT_BASE = "https://api.deepseek.com";
+const DEFAULT_OUTPUT = 4096;
+const DRAFT_OUTPUT = 16384;
 async function read(file, fallback) {
   try {
     return JSON.parse(await fs.readFile(file, "utf8"));
@@ -64,12 +66,20 @@ const requestHints = {
   image_dimensions: "图片尺寸超出服务限制。请把长截图分段，再重新添加。",
   request_too_large: "请求体超过服务大小限制。请压缩图片或分批提交材料。",
   context_length: "本次输入超过模型上下文限制。请缩短描述或分批提交材料。",
+  output_limit: "服务限制了单次输出长度。请分批提交或选择支持更长输出的模型。",
   invalid_tools: "服务未接受工具定义。请核对所选服务与模型的工具调用接口。",
   invalid_messages:
     "服务未接受对话消息格式。请检查所选服务是否兼容 Chat Completions。",
   invalid_model: "服务找不到所选模型。请刷新可用模型列表并重新选择。",
   bad_request: "服务拒绝了本次请求，返回的信息不足以确定具体字段。",
 };
+// Read only an explicit numeric ceiling. Provider text itself can contain private material.
+function outputCeiling(detail) {
+  const match = detail.match(
+    /(?:at most|limited to|less than or equal to|<=|between\s+\d+\s+and|\[\s*\d+\s*,|上限(?:为|是)?|不能超过)\s*(\d{1,3},\d{3}|\d{1,6})\b/i,
+  );
+  return match ? Number(match[1].replace(",", "")) : 0;
+}
 function rejectedInput(detail, status) {
   if (status === 413) return "request_too_large";
   if (
@@ -92,6 +102,16 @@ function rejectedInput(detail, status) {
     )
   )
     return "context_length";
+  if (
+    /max[_ ](?:(?:completion|output)[_ ])?tokens|output token limit|输出.{0,8}上限/i.test(
+      detail,
+    ) &&
+    (outputCeiling(detail) ||
+      /too (?:large|high)|exceed|out of range|must be (?:less|between)|超出|过大/i.test(
+        detail,
+      ))
+  )
+    return "output_limit";
   if (
     /model_not_found|no such model|model.{0,40}(does not exist|not found)/i.test(
       detail,
@@ -198,7 +218,8 @@ async function serviceError(res, route) {
     /* Some gateways reply without a body. */
   }
   // Provider diagnostics can echo an image, prompt or token. Display only our hints and known identifiers.
-  const kind = rejectedInput(detail.slice(0, 3500), res.status);
+  detail = detail.slice(0, 3500);
+  const kind = rejectedInput(detail, res.status);
   const hint =
     requestHints[kind] ||
     {
@@ -219,6 +240,14 @@ async function serviceError(res, route) {
   );
   error.kind = kind || "service_error";
   error.status = res.status;
+  if (kind === "output_limit")
+    error.outputCeiling = outputCeiling(detail) || DEFAULT_OUTPUT;
+  // Some services count the requested completion budget against the context window.
+  if (
+    kind === "context_length" &&
+    /max[_ ]tokens|completion|输出/i.test(detail)
+  )
+    error.outputCeiling = DEFAULT_OUTPUT;
   return error;
 }
 function defaultRates(base, model) {
@@ -251,6 +280,7 @@ class ModelService {
     this.secure = secure;
     this.fetch = transport;
     this.discoveredImage = new Map();
+    this.outputLimits = new Map();
   }
   async config() {
     return read(this.file, {
@@ -343,20 +373,41 @@ class ModelService {
       .filter((m) => typeof m.id === "string")
       .map((m) => {
         const image = modelImageSupport(c.base, m.id, m);
-        this.discoveredImage.set(JSON.stringify([c.base, m.id]), image);
+        const key = JSON.stringify([c.base, m.id]);
+        this.discoveredImage.set(key, image);
+        const limit =
+          m.max_output_tokens ??
+          m.max_completion_tokens ??
+          m.top_provider?.max_completion_tokens;
+        if (Number.isSafeInteger(limit) && limit > 0)
+          this.outputLimits.set(key, limit);
         return { id: m.id, image };
       });
   }
   async chat(c, messages, tools, mode) {
     const time = Date.now(),
+      key = JSON.stringify([c.base, c.model]),
       body = {
         model: c.model,
         messages,
         ...(tools?.length ? { tools } : {}),
-        max_tokens: 4096,
+        max_tokens: Math.min(
+          mode === "record" ? DRAFT_OUTPUT : DEFAULT_OUTPUT,
+          this.outputLimits.get(key) ?? Infinity,
+        ),
         ...(isDeepSeek(c.base) ? { thinking: { type: "disabled" } } : {}),
       };
-    const result = await this.request(c, "/chat/completions", body);
+    let result;
+    try {
+      result = await this.request(c, "/chat/completions", body);
+    } catch (error) {
+      // Retry only a rejected request, never a completion that could already be billed.
+      const lower = error.outputCeiling;
+      if (!lower || lower >= body.max_tokens) throw error;
+      body.max_tokens = lower;
+      result = await this.request(c, "/chat/completions", body);
+      if (error.kind === "output_limit") this.outputLimits.set(key, lower);
+    }
     const usage = result.usage,
       rates = c.prices?.[c.model] || defaultRates(c.base, c.model);
     const known =
@@ -394,7 +445,22 @@ class ModelService {
         basis: rates?.basis,
       }) + "\n",
     );
-    const message = result.choices?.[0]?.message;
+    const choice = result.choices?.[0];
+    const reason =
+      choice?.finish_reason ??
+      choice?.stop_reason ??
+      result.finish_reason ??
+      result.stop_reason;
+    if (/^(?:length|max_(?:completion_|output_)?tokens)$/i.test(reason)) {
+      const error = new Error(
+        mode === "record"
+          ? "模型输出达到长度上限，本轮草稿未更新。请按平台或日期分批提交账单，或选择支持更长输出的模型。"
+          : "模型输出达到长度上限，答复不完整。请缩小提问范围或要求简短回答。",
+      );
+      error.kind = "output_truncated";
+      throw error;
+    }
+    const message = choice?.message;
     if (!message) throw Error("服务未返回对话消息。");
     return message;
   }

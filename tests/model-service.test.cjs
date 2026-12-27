@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
+const { LedgerAgent } = require("../desktop/ledger-agent.cjs");
 const {
   ModelService,
   modelImageSupport,
@@ -51,6 +52,169 @@ test("读图请求省略 tools，下一步账本请求声明工具，两次成�
   const report = await service.usage(1);
   assert.equal(report.totals.calls, 2);
   assert.equal(report.totals.input, 2);
+});
+test("智填预留长输出，智问保持原上限，模型声明的较低上限仅作用于对应服务和模型", async (t) => {
+  const requests = [];
+  const service = new ModelService(await temp(t), {}, async (url, opts) => {
+    if (url.endsWith("/models"))
+      return Response.json({
+        data: [{ id: "short", max_output_tokens: 2048 }],
+      });
+    requests.push(JSON.parse(opts.body));
+    return Response.json({
+      choices: [{ message: { content: "完成" }, finish_reason: "stop" }],
+    });
+  });
+  const config = { base: "https://first.test", model: "short" };
+  await service.configure(config);
+  await service.models();
+  await service.chat(config, [], [], "record");
+  await service.chat({ ...config, model: "long" }, [], [], "record");
+  await service.chat(
+    { ...config, base: "https://other.test" },
+    [],
+    [],
+    "record",
+  );
+  await service.chat({ ...config, model: "long" }, [], [], "ask");
+  assert.deepEqual(
+    requests.map((r) => r.max_tokens),
+    [2048, 16384, 16384, 4096],
+  );
+});
+test("输出预算被拒时降低上限重试一次，工具及输入不变，仅计量实际生成", async (t) => {
+  for (const [diagnostic, limit, next = limit] of [
+    ["max_tokens must be in [1, 8192]", 8192],
+    ["max_tokens is too large", 4096],
+    ["max_tokens: model supports at most 2,048 completion tokens", 2048],
+    ["maximum context length exceeded, 16384 in the completion", 4096, 16384],
+  ]) {
+    const requests = [];
+    const service = new ModelService(await temp(t), {}, async (_, opts) => {
+      requests.push(JSON.parse(opts.body));
+      if (requests.length === 1)
+        return Response.json(
+          { error: { message: diagnostic } },
+          { status: 400 },
+        );
+      return Response.json({
+        choices: [{ message: { content: "已整理" } }],
+        usage: { prompt_tokens: 100, completion_tokens: 300 },
+      });
+    });
+    const config = { base: "https://chat.test", model: "test" };
+    const messages = [{ role: "user", content: "整理账单" }];
+    const tools = [{ type: "function", function: { name: "propose_entries" } }];
+    for (let i = 0; i < 2; i++)
+      await service.chat(config, messages, tools, "record");
+    assert.deepEqual(
+      requests.map((r) => r.max_tokens),
+      [16384, limit, next],
+    );
+    assert.deepEqual(requests[1], { ...requests[0], max_tokens: limit });
+    const report = await service.usage(1);
+    assert.equal(report.totals.calls, 2);
+    assert.equal(report.totals.output, 600);
+  }
+});
+test("即使截断回复的工具参数能解析，也不覆盖已保存的草稿和对话", async (t) => {
+  const root = await temp(t);
+  let calls = 0;
+  const service = new ModelService(root, {}, async () => {
+    calls++;
+    return Response.json({
+      choices: [
+        {
+          finish_reason: calls === 1 ? "tool_calls" : "length",
+          message: {
+            tool_calls: [
+              {
+                id: "plan",
+                type: "function",
+                function: {
+                  name: "propose_entries",
+                  arguments: JSON.stringify({
+                    changes: [
+                      {
+                        action: "create",
+                        fields: { description: "午餐", amount: 30 },
+                      },
+                    ],
+                    reason: "待核对",
+                  }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+  });
+  await service.configure({ base: "https://test.example", model: "test" });
+  const agent = new LedgerAgent(root, service);
+  const scope = ["测试", "临时"];
+  const turn = () =>
+    agent.turn(
+      scope,
+      { categories: [], entries: [] },
+      { mode: "record", text: "整理交易" },
+    );
+  await turn();
+  const before = await agent.view(scope);
+  await assert.rejects(turn(), /草稿未更新/);
+  assert.deepEqual(await agent.view(scope), before);
+  assert.equal(calls, 2);
+  assert.equal((await service.usage(1)).totals.unmetered, 2);
+});
+test("截断的工具调用或文字先计入费用再报错，不交付残缺答复且不再次扣费", async (t) => {
+  const root = await temp(t);
+  const responses = [
+    {
+      finish_reason: "length",
+      message: {
+        tool_calls: [
+          {
+            function: {
+              name: "propose_entries",
+              arguments: '{"changes":[{"private":"敏感信息',
+            },
+          },
+        ],
+      },
+    },
+    { finish_reason: "max_tokens", message: { content: "敏感信息" } },
+    { stop_reason: "MAX_OUTPUT_TOKENS" },
+  ];
+  const service = new ModelService(root, {}, async () =>
+    Response.json({
+      choices: [responses.shift()],
+      usage: { prompt_tokens: 100, completion_tokens: 2048 },
+    }),
+  );
+  const config = {
+    base: "https://test.example",
+    model: "m",
+    prices: { m: { input: 2, cached: 1, output: 5 } },
+  };
+  for (const mode of ["record", "ask", "record"]) {
+    await assert.rejects(service.chat(config, [], [], mode), (error) => {
+      assert.equal(error.kind, "output_truncated");
+      assert.match(
+        error.message,
+        mode === "record" ? /草稿未更新.*分批/ : /答复不完整/,
+      );
+      assert.doesNotMatch(error.message, /敏感信息/);
+      return true;
+    });
+  }
+  const { totals } = await service.usage(1);
+  assert.equal(totals.calls, 3);
+  assert.equal(totals.output, 6144);
+  assert.equal(totals.cost, (3 * (100 * 2 + 2048 * 5)) / 1e6);
+  assert.doesNotMatch(
+    await fs.readFile(path.join(root, "ai-usage.jsonl"), "utf8"),
+    /敏感信息/,
+  );
 });
 test("官方模型能力与实际服务地址匹配，可发现的图片能力跨重启保留", async (t) => {
   const root = await temp(t);
