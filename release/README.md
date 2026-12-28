@@ -1,25 +1,21 @@
-# Windows Release
+# 三端发布
 
-最新版下载地址：<https://github.com/GoesM/J-Personal-CBA-APP/releases/latest>
+[GitHub 最新正式版](https://github.com/GoesM/J-Personal-CBA-APP/releases/latest) · [使用指南](../docs/USAGE.md) · [版本记录](../docs/CHANGELOG.md)
 
-本地执行 `npm run package:win` 后，`release/` 会生成 `win-unpacked/` 和 Windows ZIP。ZIP 在 GitHub Release 页面分发，不提交到源码仓库。解压后运行 `拾光账本.exe`；账本默认保存在 Windows 用户数据目录下的 `data/ledger/`，也可在“数据与备份”中迁移到指定文件夹。详细格式见 [`docs/DATA_FORMAT.md`](../docs/DATA_FORMAT.md)。
+三个客户端使用同一版本号、同一个 Git 标签和同一条 GitHub Release。本地验收目录为 `release/v版本号/`，仅包含下列四项。
 
-0.5.0 新增 MBTI 形象选择及个性化桌面快捷方式，操作入口位于‘数据与备份’。
+| 产物                                     | 使用方式                                                                           |
+| ---------------------------------------- | ---------------------------------------------------------------------------------- |
+| `J-Personal-CBA-版本号-win-x64.zip`      | 完整解压，运行拾光账本.exe                                                         |
+| `J-Personal-CBA-版本号-linux-x64.tar.gz` | 解压后运行 `./j-personal-cba`                                                      |
+| `J-Personal-CBA-版本号-Android.apk`      | 使用正式签名 APK 覆盖安装                                                          |
+| `SHA256SUMS.txt`                         | 在同一目录执行 `sha256sum -c SHA256SUMS.txt`，或用 PowerShell 的 Get-FileHash 核对 |
 
-0.5.1 修复已有桌面、开始菜单和任务栏快捷方式的形象自动同步。
+## 发布验收
 
-0.6.0 新增债务与报销三组独立金钱流饼图，普通收支仅统计拆分后的实际金额。
+1. 更新 package.json、package-lock.json 和版本记录。按 [Android 说明](../docs/ANDROID.md)准备原签名，在项目目录执行 `npm run release:build`。
+2. 运行 Windows 和 Ubuntu 解压目录内的程序，加 `--smoke-test` 检查独立空账本。用 Android 测试设备验证签名及覆盖安装。只在专用测试账本上验证配对、离线修改、冲突与撤销。
+3. 确认三端版本、包内资源、可执行权限和签名。运行 `npm run release:verify` 生成验收目录，确认不含任何私人资料。自动化构建的测试签名不能用于正式发行。
+4. 依项目约定分别获准后提交、推送和创建 Release。按版本标签一次上传四个文件，发布后复核文件名、下载和校验值。任一平台缺件时先修复再发布。安装包不加入 Git 源码历史。
 
-0.6.1 调整收支分析为普通收支左栏、债务报销右栏。
-
-0.10.0 支持在 AI 智填时边对话边编辑草稿，确认所选项后写入账本。
-
-0.10.1 修复截图智填的 HTTP 400 兼容问题，支持 DeepSeek 长图分页和保留附件重试。
-
-0.11.0 新增年度每月净额与累计结余折线，可与实际收入、支出双柱联动查看。
-
-0.12.0 支持按组展开与收起债务和报销、管理多个聊天、清空当前聊天的账目草稿，顶栏统一使用「AI 助手」入口。
-
-0.12.1 支持提前到账的报销款关联之后发生的可报销支出。
-
-0.13.0 新增 AI 智填分平台核对、疑点选项、批量付款方式、分摊金额调整和写入预览。
+首次配对、备份及换机见[私人云同步](../docs/SYNC.md)。服务安装和备份按[后端说明](../server/README.md)独立维护。

@@ -1,27 +1,18 @@
-const fs = require("node:fs/promises");
-const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const {
+  randomUUID,
+  localId,
+  join,
+  read,
+  write,
+  appendUsage,
+  loadUsage,
+  replaceUsage,
+  protectToken,
+  revealToken,
+} = require("./ai-local.cjs");
 const DEFAULT_BASE = "https://api.deepseek.com";
 const DEFAULT_OUTPUT = 4096;
 const DRAFT_OUTPUT = 16384;
-async function read(file, fallback) {
-  try {
-    return JSON.parse(await fs.readFile(file, "utf8"));
-  } catch (e) {
-    if (e.code === "ENOENT") return fallback;
-    throw e;
-  }
-}
-async function write(file, data) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = file + "." + randomUUID() + ".tmp";
-  try {
-    await fs.writeFile(tmp, JSON.stringify(data));
-    await fs.rename(tmp, file);
-  } finally {
-    await fs.rm(tmp, { force: true });
-  }
-}
 function endpoint(input) {
   const u = new URL(input);
   if (
@@ -250,6 +241,47 @@ async function serviceError(res, route) {
     error.outputCeiling = DEFAULT_OUTPUT;
   return error;
 }
+// A provider's URL path can itself contain a credential. Only send the origin
+// and the billing fields, never the local scope or the service configuration.
+function publicUsage(row) {
+  const {
+    id,
+    time,
+    mode,
+    model,
+    base,
+    input,
+    output,
+    cached,
+    known,
+    cost,
+    basis,
+  } = row;
+  if (
+    typeof id !== "string" ||
+    !id ||
+    typeof model !== "string" ||
+    ![time, input, output, cached].every(
+      (n) => Number.isSafeInteger(n) && n >= 0,
+    ) ||
+    (cost != null && !Number.isFinite(cost)) ||
+    typeof known !== "boolean"
+  )
+    throw Error("AI 用量记录无效，未合并。");
+  return {
+    id,
+    time,
+    ...(mode ? { mode } : {}),
+    model,
+    base: new URL(endpoint(base)).origin,
+    input,
+    output,
+    cached,
+    known,
+    cost: cost ?? null,
+    ...(basis ? { basis } : {}),
+  };
+}
 function defaultRates(base, model) {
   if (!isDeepSeek(base)) return null;
   if (
@@ -276,7 +308,7 @@ function priceFactor(rates, time) {
 class ModelService {
   constructor(root, secure, transport = fetch) {
     this.root = root;
-    this.file = path.join(root, "ai-settings.json");
+    this.file = join(root, "ai-settings.json");
     this.secure = secure;
     this.fetch = transport;
     this.discoveredImage = new Map();
@@ -313,9 +345,7 @@ class ModelService {
       same = url === prev.base;
     let secret = same ? prev.secret : "";
     if (typeof token === "string" && token.trim()) {
-      if (!this.secure.isEncryptionAvailable())
-        throw Error("当前系统无法加密保存 Token。");
-      secret = this.secure.encryptString(token.trim()).toString("base64");
+      secret = protectToken(this.secure, token.trim());
     }
     const prices = same ? { ...prev.prices } : {};
     if (rates && model) {
@@ -349,9 +379,7 @@ class ModelService {
     return this.info();
   }
   async request(c, route, body) {
-    const token = c.secret
-      ? this.secure.decryptString(Buffer.from(c.secret, "base64"))
-      : "";
+    const token = c.secret ? revealToken(this.secure, c.secret) : "";
     const res = await this.fetch(c.base + route, {
       method: body ? "POST" : "GET",
       redirect: "error",
@@ -429,22 +457,20 @@ class ModelService {
             priceFactor(rates, time)) /
           1e6
         : null;
-    await fs.mkdir(this.root, { recursive: true });
-    await fs.appendFile(
-      path.join(this.root, "ai-usage.jsonl"),
-      JSON.stringify({
-        time,
-        mode,
-        model: c.model,
-        base: c.base,
-        input,
-        output,
-        cached,
-        known,
-        cost,
-        basis: rates?.basis,
-      }) + "\n",
-    );
+    await appendUsage(this.root, {
+      id: randomUUID(),
+      scope: c.usageScope ? localId(c.usageScope) : undefined,
+      time,
+      mode,
+      model: c.model,
+      base: c.base,
+      input,
+      output,
+      cached,
+      known,
+      cost,
+      basis: rates?.basis,
+    });
     const choice = result.choices?.[0];
     const reason =
       choice?.finish_reason ??
@@ -464,14 +490,38 @@ class ModelService {
     if (!message) throw Error("服务未返回对话消息。");
     return message;
   }
-  async usage(days) {
-    if (![1, 7, 30, 365].includes(days)) throw Error("无效时间范围");
-    let data = "";
-    try {
-      data = await fs.readFile(path.join(this.root, "ai-usage.jsonl"), "utf8");
-    } catch (e) {
-      if (e.code !== "ENOENT") throw e;
+  // Older logs cannot be attributed to a ledger safely without an explicit choice.
+  async bindLegacyUsage(scope) {
+    const rows = await loadUsage(this.root);
+    let count = 0;
+    for (const row of rows) {
+      if (row.scope) continue;
+      row.id ||= randomUUID();
+      row.scope = localId(scope);
+      count++;
     }
+    if (count) await replaceUsage(this.root, rows);
+    return count;
+  }
+  async cloudUsage(scope) {
+    const id = localId(scope);
+    return (await loadUsage(this.root))
+      .filter((row) => row.scope === id)
+      .map(publicUsage);
+  }
+  async applyCloudUsage(scope, usage) {
+    const key = localId(scope);
+    const rows = await loadUsage(this.root);
+    const other = rows.filter((row) => row.scope !== key);
+    await replaceUsage(this.root, [
+      ...other,
+      ...usage.map((row) => ({ ...publicUsage(row), scope: key })),
+    ]);
+  }
+  async usage(days, scope) {
+    if (![1, 7, 30, 365].includes(days)) throw Error("无效时间范围");
+    const rows = await loadUsage(this.root);
+    const usageKey = scope && localId(scope);
     const now = Date.now(),
       day = 86400000,
       start = now - days * day;
@@ -505,8 +555,8 @@ class ModelService {
       else group.cost += row.cost;
       if (!row.known) group.unmetered++;
     }
-    for (const line of data.trim().split("\n").filter(Boolean)) {
-      const row = JSON.parse(line);
+    for (const row of rows) {
+      if (usageKey && row.scope && row.scope !== usageKey) continue;
       if (row.time < start || row.time > now) continue;
       const key = row.base + " | " + row.model;
       if (!groups.has(key))
@@ -537,4 +587,5 @@ module.exports = {
   defaultRates,
   priceFactor,
   modelImageSupport,
+  publicUsage,
 };

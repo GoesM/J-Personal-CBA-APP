@@ -1,0 +1,27 @@
+[Unit]
+Description=Private encrypted ledger sync
+After=local-fs.target
+
+[Service]
+User=jcba
+Group=www-data
+WorkingDirectory=/opt/jcba
+RuntimeDirectory=jcba
+RuntimeDirectoryMode=0750
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/gunicorn --workers 1 --threads 2 --bind unix:/run/jcba/api.sock --umask 007 --timeout 60 app:app
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/jcba
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

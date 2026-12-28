@@ -1,0 +1,161 @@
+#cloud-panel {
+  min-width: 0;
+  border: 1px solid #d8e5dd;
+  background: linear-gradient(120deg, #f4f9f4, #fff 60%);
+}
+#cloud-panel [hidden],
+#cloud-panel[hidden] {
+  display: none !important;
+}
+#cloud-panel p,
+.cloud-dialog p {
+  font-size: 13px;
+  color: #51685d;
+  line-height: 1.8;
+  max-width: 66em;
+  margin: 6px 0 13px;
+  overflow-wrap: anywhere;
+}
+#cloud-panel h2 {
+  margin: 4px 0;
+}
+.cloud-line,
+.cloud-update,
+.cloud-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cloud-line,
+.cloud-update {
+  justify-content: space-between;
+}
+.cloud-update,
+#cloud-manager,
+#cloud-conflicts {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #dde9e0;
+}
+.cloud-update {
+  font-size: 12px;
+  color: #51685d;
+}
+.cloud-actions {
+  margin-top: 14px;
+}
+#cloud-badge {
+  font-size: 12px;
+  color: #28563e;
+  background: #e0eee5;
+  border-radius: 24px;
+  padding: 6px 13px;
+}
+#cloud-vault,
+#cloud-form,
+.cloud-dialog label {
+  display: grid;
+  gap: 10px;
+}
+#cloud-vault input,
+#cloud-form input,
+.cloud-dialog textarea,
+#cloud-manager input {
+  display: block;
+  margin-top: 6px;
+  border-radius: 10px;
+  padding: 10px 12px;
+  border: 1px solid #ccdcd2;
+  background: #fff;
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  color: #193c30;
+}
+.cloud-dialog textarea {
+  resize: vertical;
+  user-select: text;
+  word-break: break-all;
+}
+#cloud-manager input {
+  flex: 1 1 160px;
+  margin: 0;
+}
+#cloud-list > div {
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.cloud-dialog {
+  border: none;
+  padding: 26px;
+  color: #183f30;
+  background: white;
+  margin: auto;
+  border-radius: 20px;
+  width: min(440px, 93vw);
+  max-height: 90dvh;
+  box-shadow: 0 28px 76px #13291c26;
+}
+.cloud-dialog::backdrop {
+  background: #16382e66;
+}
+.cloud-dialog h2 {
+  font-size: 20px;
+  margin: 0 0 12px;
+}
+.cloud-dialog .cloud-actions {
+  justify-content: flex-end;
+}
+#cloud-panel label,
+.cloud-dialog label {
+  font-size: 13px;
+  color: #385646;
+  font-weight: 600;
+}
+#cloud-conflicts fieldset {
+  border: 1px solid #d7e3d9;
+  border-radius: 12px;
+  margin: 12px 0;
+  padding: 12px;
+  min-width: 0;
+}
+#cloud-conflicts legend {
+  font-weight: 600;
+  padding: 0 5px;
+}
+#cloud-conflicts label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+#cloud-conflicts input {
+  width: 18px;
+  height: 18px;
+  accent-color: #286a51;
+  flex: none;
+}
+#cloud-conflicts details {
+  font-size: 12px;
+  color: #41644f;
+  margin: 6px;
+}
+#cloud-conflicts pre {
+  white-space: pre-wrap;
+  max-height: 260px;
+  overflow: auto;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 620px) {
+  #cloud-panel .cloud-actions button {
+    flex: 1 1 auto;
+  }
+  #cloud-panel input,
+  .cloud-dialog textarea {
+    font-size: 16px;
+  }
+}

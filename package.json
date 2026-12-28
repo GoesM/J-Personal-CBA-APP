@@ -1,15 +1,19 @@
 {
   "name": "j-personal-cba-app",
-  "version": "0.13.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "拾光账本：Windows 离线个人记账与理财管理",
+  "description": "拾光账本 · 支持离线记账、理财管理与私人云同步",
   "author": "GoesM",
   "main": "desktop/main.cjs",
   "scripts": {
     "start": "electron .",
     "test": "node --test --test-isolation=none tests/*.test.cjs",
     "format": "prettier --write src desktop tests docs schemas README.md package.json .github",
-    "package:win": "electron-builder --win dir zip"
+    "package:win": "node scripts/package-win.cjs",
+    "package:linux": "node scripts/package-linux.cjs",
+    "package:android": "node scripts/android.cjs",
+    "release:verify": "node scripts/verify-release.cjs",
+    "release:build": "npm test && python -B -m unittest discover -s server -p test_api.py && npm run package:win && npm run package:linux && npm run package:android && npm run release:verify"
   },
   "devDependencies": {
     "electron": "44.4.1",
@@ -20,7 +24,7 @@
   "build": {
     "appId": "cn.goesm.jpersonalcba",
     "productName": "拾光账本",
-    "artifactName": "Shiguang-Ledger-${version}-win.${ext}",
+    "artifactName": "J-Personal-CBA-${version}-win-${arch}.${ext}",
     "npmRebuild": false,
     "directories": {
       "output": "release"
@@ -36,6 +40,15 @@
         "zip"
       ],
       "icon": "src/assets/characters/INTJ/app.ico"
+    },
+    "linux": {
+      "target": [
+        "tar.gz"
+      ],
+      "icon": "src/assets/characters/INTJ/icon.png",
+      "category": "Office",
+      "executableName": "j-personal-cba",
+      "artifactName": "J-Personal-CBA-${version}-linux-${arch}.${ext}"
     }
   },
   "dependencies": {

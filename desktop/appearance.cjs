@@ -40,7 +40,12 @@ class Appearance {
   }
   icon(type = this.type) {
     if (!TYPES.includes(type)) throw new Error("无效形象");
-    return path.join(__dirname, "../src/assets/characters", type, "app.ico");
+    return path.join(
+      __dirname,
+      "../src/assets/characters",
+      type,
+      process.platform === "linux" ? "icon.png" : "app.ico",
+    );
   }
   async externalIcon() {
     const icon = path.join(this.root, `ledger-${this.type}.ico`);

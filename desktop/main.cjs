@@ -18,6 +18,8 @@ const {
 } = require("./shortcuts.cjs");
 const { ModelService } = require("./ai-service.cjs");
 const { LedgerAgent } = require("./ledger-agent.cjs");
+const { CloudStorage, cloudRequest, checkUpdate } = require("./cloud.cjs");
+let cloud, vault;
 let modelService, agent;
 const aiScope = () => [location.directory, store.manifest?.generation];
 let appearance;
@@ -68,7 +70,37 @@ async function syncAppearanceShortcuts() {
 
 ipcMain.handle("ledger", async (event, method, value) => {
   authorized(event);
+  if (
+    value?.scope &&
+    [
+      "save",
+      "setAppearance",
+      "cloudRead",
+      "cloudWrite",
+      "cloudAI",
+      "cloudSetAI",
+    ].includes(method) &&
+    (!location.ready ||
+      JSON.stringify(value.scope) !== JSON.stringify(aiScope()))
+  )
+    throw Error("当前账本已切换");
   switch (method) {
+    case "checkUpdate":
+      return checkUpdate();
+    case "vaultStatus":
+      return vault.status();
+    case "vaultUnlock":
+      return vault.unlock(value);
+    case "cloudRead":
+      return cloud.read(aiScope());
+    case "cloudWrite":
+      return cloud.write(value.config, aiScope());
+    case "cloudAI":
+      return agent.cloudAI(aiScope());
+    case "cloudSetAI":
+      return agent.cloudSetAI(aiScope(), value.data, value.expected);
+    case "cloudRequest":
+      return cloudRequest(value);
     case "openWebLink": {
       const url = new URL(value);
       if (!["https:", "http:"].includes(url.protocol))
@@ -82,7 +114,7 @@ ipcMain.handle("ledger", async (event, method, value) => {
     case "aiModels":
       return modelService.models();
     case "aiUsage":
-      return modelService.usage(value);
+      return modelService.usage(value, aiScope());
     case "aiHistory":
       return agent.view(aiScope(), value?.chatId);
     case "aiChats":
@@ -162,7 +194,7 @@ ipcMain.handle("ledger", async (event, method, value) => {
       appearanceQueue = appearanceQueue
         .catch(() => {})
         .then(async () => {
-          const type = await appearance.save(value);
+          const type = await appearance.save(value.type);
           window.setIcon(appearance.icon());
           try {
             return { type, shortcuts: await syncAppearanceShortcuts() };
@@ -202,12 +234,22 @@ ipcMain.handle("ledger", async (event, method, value) => {
       return location.load();
     case "save": {
       if (!location.ready) throw new Error("账本尚未成功读取，禁止覆盖保存");
-      writeQueue = writeQueue.catch(() => {}).then(() => store.save(value));
+      const target = store;
+      writeQueue = writeQueue
+        .catch(() => {})
+        .then(() => {
+          if (target !== store) throw Error("账本已切换");
+          return target.save(value.state);
+        });
       await writeQueue;
       return true;
     }
     case "info":
-      return location.info();
+      return {
+        ...location.info(),
+        scope: aiScope(),
+        version: app.getVersion(),
+      };
     case "moveLedger": {
       await writeQueue;
       const chosen = await dialog.showSaveDialog(window, {
@@ -348,6 +390,10 @@ async function smokeCheck() {
       })()`);
       if (!aiOk) throw Error("智能体设置或用量面板启动异常");
       console.log("SMOKE_AI model settings and usage through IPC");
+      if (process.platform !== "win32") {
+        app.quit();
+        return;
+      }
       const shortcut = path.join(smokeRoot, "test.lnk");
       if (
         !shell.writeShortcutLink(shortcut, "create", {
@@ -390,9 +436,16 @@ app
   .whenReady()
   .then(async () => {
     const appDataRoot = app.getPath("userData");
-    modelService = new ModelService(
+    vault = new (require("./local-vault.cjs").LocalVault)(
       appDataRoot,
       require("electron").safeStorage,
+    );
+    // A damaged credential vault must not prevent local bookkeeping.
+    await vault.status().catch(() => {});
+    cloud = new CloudStorage(appDataRoot, vault);
+    modelService = new ModelService(
+      appDataRoot,
+      vault,
       require("electron").net.fetch.bind(require("electron").net),
     );
     agent = new LedgerAgent(appDataRoot, modelService);

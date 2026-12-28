@@ -114,6 +114,7 @@
       );
     } finally {
       setBusy(false);
+      window.dispatchEvent(new Event("ledger-saved"));
       if (version !== bookVersion && !drawer.hidden) open(mode, opener);
     }
   }
@@ -476,6 +477,7 @@
   };
   function visible(value) {
     drawer.hidden = !value;
+    if (!value) window.dispatchEvent(new Event("ledger-saved"));
     syncReview();
     document.body.classList.toggle("ai-panel-open", value);
     $("#ai-toggle").title = value
@@ -508,7 +510,7 @@
     show(panel);
     paintProposal();
     if (!api?.aiInfo) {
-      status("请在 Windows 版拾光账本中连接模型服务。");
+      status("请在安装版拾光账本中连接模型服务。");
       return;
     }
     const version = bookVersion;
@@ -544,6 +546,9 @@
       hide();
     }
   };
+  window.addEventListener("cloud-chats-changed", () => {
+    loaded = false;
+  });
   window.addEventListener("ledger-scope-changed", () => {
     bookVersion++;
     loaded = false;
@@ -707,7 +712,7 @@
   $("#ai-send").onclick = () =>
     task(async () => {
       if (loadingFiles) throw Error("正在读取附件。");
-      if (!api?.aiTurn) throw Error("请在 Windows 版中使用智能体。");
+      if (!api?.aiTurn) throw Error("请在安装版中使用智能体。");
       const version = bookVersion,
         expectedScope = scope;
       const feedback = mode === "record" ? review.feedback() : "";

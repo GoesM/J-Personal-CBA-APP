@@ -1,12 +1,29 @@
-const path = require("node:path");
-const fs = require("node:fs/promises");
-const { randomUUID, createHash } = require("node:crypto");
-const { read, write } = require("./ai-service.cjs");
+const {
+  join,
+  randomUUID,
+  localId,
+  digest,
+  remove,
+  read,
+  write,
+} = require("./ai-local.cjs");
+const { publicUsage } = require("./ai-service.cjs");
 const { validateState } = require("./storage.cjs");
 const Review = require("./draft-review.cjs");
 const A = require("../src/accounting.js");
-const hash = (value) =>
-  createHash("sha256").update(JSON.stringify(value)).digest("hex");
+// Desktop and Android can load keys in a different order. Only an actual
+// content change should invalidate a draft, not JSON property order or locale.
+function canonical(value) {
+  return JSON.stringify(value, (key, obj) =>
+    !obj || typeof obj !== "object" || Array.isArray(obj)
+      ? obj
+      : Object.fromEntries(
+          Object.keys(obj)
+            .sort()
+            .map((k) => [k, obj[k]]),
+        ),
+  );
+}
 const str = { type: "string" },
   num = { type: "number" };
 const object = (properties, required = []) => ({
@@ -135,11 +152,43 @@ function query(state, q) {
 // Working rows can be incomplete; only the final ledger projection must be valid.
 const entryFields = Object.keys(fieldsSchema.properties);
 const entryKey = (row) => (row.before || row.after).id;
-const snapshot = (state) =>
-  hash({
-    ...state,
-    entries: [...state.entries].sort((a, b) => a.id.localeCompare(b.id)),
-  });
+async function snapshot(state, legacy = false) {
+  const entries = [...state.entries].sort((a, b) =>
+    legacy ? a.id.localeCompare(b.id) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  );
+  const data = { ...state, entries };
+  if (legacy) return digest(JSON.stringify(data));
+  return "v2:" + (await digest(canonical(data)));
+}
+async function matchesSnapshot(state, expected) {
+  if (expected.startsWith("v2:")) return (await snapshot(state)) === expected;
+  if ((await snapshot(state, true)) === expected) return true;
+  // Before v1.0 only the desktop loader created drafts. Recreate that loader's
+  // root property order for old drafts first opened on a different device.
+  const {
+    schemaVersion,
+    categories,
+    entries,
+    finance,
+    analysisPreferences,
+    partyPreferences,
+    flowStyles,
+  } = state;
+  return (
+    (await snapshot(
+      {
+        schemaVersion,
+        categories,
+        entries,
+        finance,
+        analysisPreferences,
+        partyPreferences,
+        flowStyles,
+      },
+      true,
+    )) === expected
+  );
+}
 function checkScalars(record, strings, amounts) {
   for (const key of strings)
     if (key in record && typeof record[key] !== "string")
@@ -221,7 +270,7 @@ function missingFields(state, row) {
 }
 function checkOriginal(state, change) {
   const existing = state.entries.find((e) => e.id === entryKey(change)) || null;
-  if (hash(existing) !== hash(change.before))
+  if (canonical(existing) !== canonical(change.before))
     throw Error("对应的原账已变化，请移除此行并重新核对原账");
 }
 function mergeDraft(state, rows, ops) {
@@ -422,6 +471,44 @@ function chatView(scope, chat) {
     proposal: publicDraft(chat.draft),
   };
 }
+function publicChat(chat) {
+  const { id, title, customTitle, updatedAt, history, contextStart, draft } =
+    chat;
+  if (
+    !/^[\w-]{1,80}$/.test(id) ||
+    typeof id !== "string" ||
+    typeof title !== "string" ||
+    !Number.isSafeInteger(updatedAt) ||
+    !Array.isArray(history) ||
+    !Number.isInteger(contextStart) ||
+    contextStart < 0 ||
+    contextStart > history.length ||
+    (draft &&
+      (typeof draft.id !== "string" ||
+        typeof draft.base !== "string" ||
+        !Array.isArray(draft.changes)))
+  )
+    throw Error("AI 对话或草稿格式无效，未合并。");
+  return {
+    id,
+    title,
+    customTitle: !!customTitle,
+    updatedAt,
+    history: history.map(({ role, text, context }) => {
+      if (
+        !["user", "assistant"].includes(role) ||
+        typeof text !== "string" ||
+        (context != null && typeof context !== "string")
+      )
+        throw Error("AI 消息格式无效，未合并。");
+      return { role, text, ...(context != null ? { context } : {}) };
+    }),
+    contextStart,
+    draft: draft
+      ? { id: draft.id, base: draft.base, changes: draft.changes }
+      : null,
+  };
+}
 class LedgerAgent {
   constructor(root, service) {
     this.root = root;
@@ -430,16 +517,16 @@ class LedgerAgent {
     this.chatQueue = Promise.resolve();
   }
   file(scope) {
-    return path.join(this.root, "ai-history", hash(scope) + ".json");
+    return join(this.root, "ai-history", localId(scope) + ".json");
   }
   draftFile(scope) {
-    return path.join(this.root, "ai-drafts", hash(scope) + ".json");
+    return join(this.root, "ai-drafts", localId(scope) + ".json");
   }
   chatPath(scope, id) {
-    return path.join(this.root, "ai-chats", hash(scope), hash(id) + ".json");
+    return join(this.root, "ai-chats", localId(scope), localId(id) + ".json");
   }
   catalogPath(scope) {
-    return path.join(this.root, "ai-chats", hash(scope), "index.json");
+    return join(this.root, "ai-chats", localId(scope), "index.json");
   }
   async writeCatalog(scope, index) {
     const file = this.catalogPath(scope);
@@ -448,15 +535,19 @@ class LedgerAgent {
   }
   // The index is committed before removing any old data. Interrupted cleanup resumes on next access.
   async finishCleanup(scope, index) {
-    if (!index.legacyFiles && !index.removedId) return;
+    if (!index.legacyFiles && !index.removedId && !index.removedIds) return;
     if (index.legacyFiles) {
-      await fs.rm(this.file(scope), { force: true });
-      await fs.rm(this.draftFile(scope), { force: true });
+      await remove(this.file(scope));
+      await remove(this.draftFile(scope));
       delete index.legacyFiles;
     }
     if (index.removedId) {
-      await fs.rm(this.chatPath(scope, index.removedId), { force: true });
+      await remove(this.chatPath(scope, index.removedId));
       delete index.removedId;
+    }
+    if (index.removedIds) {
+      for (const id of index.removedIds) await remove(this.chatPath(scope, id));
+      delete index.removedIds;
     }
     await write(this.catalogPath(scope), index);
   }
@@ -479,7 +570,7 @@ class LedgerAgent {
     if (!Array.isArray(history)) throw Error("原聊天记录格式无效");
     const first = newChat(history, draft);
     // A deterministic migration target also makes retry after an interrupted first launch idempotent.
-    first.id = hash(["initial-chat", scope]);
+    first.id = await digest(JSON.stringify(["initial-chat", scope]));
     await write(this.chatPath(scope, first.id), first);
     index = {
       version: 1,
@@ -500,6 +591,79 @@ class LedgerAgent {
     if (!chat || chat.id !== id || !Array.isArray(chat.history))
       throw Error("聊天文件不可用，请检查本机聊天记录");
     return chat;
+  }
+  async cloudSnapshot(scope, index) {
+    const chats = [];
+    for (const id of index.ids) {
+      const chat = await this.readChat(scope, id);
+      if (chat.customTitle || chat.history.length || chat.draft)
+        chats.push(publicChat(chat));
+    }
+    return { chats, usage: await this.service.cloudUsage(scope) };
+  }
+  async cloudAI(scope) {
+    if (this.busy) throw Error("AI 助手正在处理，请稍后再同步。");
+    return this.withCatalog(scope, (index) => this.cloudSnapshot(scope, index));
+  }
+  async cloudSetAI(scope, data, expected) {
+    if (this.busy) throw Error("AI 助手正在处理，请稍后再同步。");
+    this.busy = true;
+    try {
+      const chats = data.chats.map(publicChat);
+      const usage = data.usage.map(publicUsage);
+      for (const rows of [chats, usage])
+        if (new Set(rows.map((row) => row.id)).size !== rows.length)
+          throw Error("AI 数据编号重复，未合并。");
+      return await this.withCatalog(scope, async (index) => {
+        const current = await this.cloudSnapshot(scope, index);
+        if (
+          expected &&
+          canonical(current) !==
+            canonical({ chats: expected.chats, usage: expected.usage })
+        )
+          throw Error("AI 对话或用量已更新，请重新同步。");
+        if (canonical(current) === canonical({ chats, usage })) return true;
+        const prior = new Map(current.chats.map((chat) => [chat.id, chat]));
+        if (canonical(current.usage) !== canonical(usage))
+          await this.service.applyCloudUsage(scope, usage);
+        for (const chat of chats)
+          if (canonical(prior.get(chat.id)) !== canonical(chat))
+            await write(this.chatPath(scope, chat.id), chat);
+        // Empty, untitled sessions are device-local. Keep the selected session
+        // if possible and let a fresh installation open the latest conversation.
+        const ids = chats.map((chat) => chat.id);
+        const remote = new Set(ids);
+        const initial = await digest(JSON.stringify(["initial-chat", scope]));
+        const local = index.ids.filter(
+          (id) =>
+            !prior.has(id) &&
+            !remote.has(id) &&
+            !(ids.length && id === initial),
+        );
+        const oldActive = index.activeId;
+        const oldIds = index.ids;
+        if (!ids.length && !local.length) {
+          const empty = newChat();
+          await write(this.chatPath(scope, empty.id), empty);
+          local.push(empty.id);
+        }
+        index.ids = [...ids, ...local];
+        const retained = new Set(index.ids);
+        index.activeId = index.ids.includes(oldActive)
+          ? oldActive
+          : chats.reduce(
+              (latest, chat) =>
+                !latest || chat.updatedAt > latest.updatedAt ? chat : latest,
+              null,
+            )?.id || index.ids[0];
+        const removed = oldIds.filter((id) => !retained.has(id));
+        if (removed.length) index.removedIds = removed;
+        await this.writeCatalog(scope, index);
+        return true;
+      });
+    } finally {
+      this.busy = false;
+    }
   }
   ensureActive(index, expected) {
     if (expected !== undefined && expected !== index.activeId)
@@ -676,7 +840,7 @@ class LedgerAgent {
     this.busy = true;
     try {
       const chat = await this.activeChat(scope, chatId);
-      const c = await this.service.config();
+      const c = { ...(await this.service.config()), usageScope: scope };
       if (!c.model) throw Error("请在模型设置中获取并选择模型");
       if (!state) throw Error("请先打开账本");
       if (images.length && (await this.service.imageCapability?.(c)) === false)
@@ -796,7 +960,7 @@ class LedgerAgent {
                   });
                 proposal = {
                   id: randomUUID(),
-                  base: snapshot(state),
+                  base: await snapshot(state),
                   changes: markIssues(state, changes),
                 };
                 reply = String(args.reason || "请核对以下变更");
@@ -835,7 +999,7 @@ class LedgerAgent {
               "\n\n已建立待补全草稿。模型没有提供可自动填入的字段，可参照对话在草稿中补充。";
             proposal = {
               id: randomUUID(),
-              base: snapshot(state),
+              base: await snapshot(state),
               changes: markIssues(state, changes),
             };
           } else reply += "\n\n本轮模型只返回了文字，草稿保留上一版。";
@@ -883,7 +1047,7 @@ class LedgerAgent {
       const chat = await this.checkedChat(scope, id, request?.chatId),
         p = chat.draft;
       const state = await store.load();
-      if (snapshot(state) !== p.base)
+      if (!(await matchesSnapshot(state, p.base)))
         throw Error("账本已有变化，请重新核对并生成草稿");
       const selection =
         typeof request === "string"
@@ -929,7 +1093,7 @@ class LedgerAgent {
       chat.draft = remaining.length
         ? {
             id: randomUUID(),
-            base: snapshot(next),
+            base: await snapshot(next),
             changes: markIssues(next, remaining),
           }
         : null;

@@ -73,6 +73,8 @@
     ].map(([id, name, type, color, icon]) => ({ id, name, type, color, icon }));
     return {
       schemaVersion: 2,
+      flowStyles: {},
+      partyPreferences: {},
       categories,
       entries: [],
       finance: {
@@ -130,7 +132,10 @@
     saveQueue = saveQueue
       .catch(() => {})
       .then(() => window.ledgerApi.save(snapshot));
-    saveQueue.catch((error) => toast(`保存失败：${error.message}`));
+    saveQueue.then(
+      () => window.dispatchEvent(new Event("ledger-saved")),
+      (error) => toast(`保存失败：${error.message}`),
+    );
     return saveQueue;
   }
   const category = (id) =>
@@ -445,11 +450,15 @@
       const claims = report.claims.filter((c) => c.kind === kind);
       const balance = money(sum(claims, (c) => c.remaining));
       const button = $(`.obligation-fold[aria-controls="${listId}"]`);
-      const matchCount = term ? `匹配 ${claims.filter(matches).length} 笔 · 全组` : "";
+      const matchCount = term
+        ? `匹配 ${claims.filter(matches).length} 笔 · 全组`
+        : "";
       button.querySelector(".obligation-fold-balance").textContent =
         `${matchCount}未结清 ${balance}`;
       button.style.setProperty("--flow-color", flowColor(kind));
-      summary.push(`<div><span>${label}</span><strong>${balance}</strong></div>`);
+      summary.push(
+        `<div><span>${label}</span><strong>${balance}</strong></div>`,
+      );
     }
     $("#obligations-summary").innerHTML = summary.join("");
     const claimHTML = (claim) => {
@@ -2086,6 +2095,29 @@
       );
       if (window.ledgerApi) {
         updateStorageInfo(await window.ledgerApi.info());
+        window.startLedgerCloud?.({
+          async snapshot() {
+            await saveQueue;
+            return structuredClone(state);
+          },
+          async apply(next, previous, scope) {
+            await saveQueue;
+            if (
+              !window.LedgerCloud.same(
+                window.LedgerSchema.validateState(structuredClone(state)),
+                previous,
+              )
+            )
+              throw Error("本机账本正在更新，稍后重试");
+            saveQueue = window.ledgerApi.save(next, { scope });
+            await saveQueue;
+            state = structuredClone(next);
+            render();
+          },
+          seed: seedState,
+          renderCharacter,
+          toast,
+        });
       } else
         $("#data-path").textContent = "浏览器预览模式：数据保存在此浏览器。";
     } catch (error) {
@@ -2133,6 +2165,7 @@
         result = await window.ledgerApi.setAppearance(type);
       else localStorage.setItem("shiguang-appearance", type);
       renderCharacter(type);
+      window.dispatchEvent(new Event("ledger-saved"));
       if (result?.shortcutError)
         $("#character-status").textContent +=
           `；快捷方式同步失败：${result.shortcutError}`;

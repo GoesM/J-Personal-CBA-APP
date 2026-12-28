@@ -4,22 +4,26 @@
 
 ## 目录结构
 
-| 路径                   | 用途                                                                         |
-| ---------------------- | ---------------------------------------------------------------------------- |
-| `src/`                 | 账目、分析、理财与类别界面；无外部前端框架                                   |
-| `src/accounting.js`    | 前后端共用的标签规则、拆分计算、关联结算校验和往来余额计算                   |
-| `desktop/main.cjs`     | Electron 窗口、受限 IPC、导入导出原生对话框、关闭前等待写入                  |
-| `desktop/storage.cjs`  | 分日 JSON 存储、负余额校验、写入恢复记录与备份                               |
-| `desktop/location.cjs` | 当前账本路径设置、迁移与切换                                                 |
-| `desktop/preload.cjs`  | 只向界面暴露必要的账本 API                                                   |
-| `schemas/`             | 公开的账本 JSON Schema                                                       |
-| `tests/`               | 持久化、无效备份和主要交互测试                                               |
-| `demo与设计/`          | 本机保留的早期交互 demo 和讨论约定，不上传公开仓库；正式程序不读取这里的数据 |
-| `release/`             | 本地打包输出和版本说明；ZIP 不提交到 Git                                     |
+| 路径                                   | 用途                                                                         |
+| -------------------------------------- | ---------------------------------------------------------------------------- |
+| `src/`                                 | 账目、分析、理财与类别界面；无外部前端框架                                   |
+| `src/cloud-core.js`、`src/cloud-ui.js` | 端到端加密、三方合并、冲突核对与设备管理                                     |
+| `src/ledger-schema.js`                 | 三端共享的账本校验                                                           |
+| `android/`                             | 移动端系统桥、存储和凭据保护                                                 |
+| `server/`                              | 私有云服务、测试与运维                                                       |
+| `src/accounting.js`                    | 前后端共用的标签规则、拆分计算、关联结算校验和往来余额计算                   |
+| `desktop/main.cjs`                     | Electron 窗口、受限 IPC、导入导出原生对话框、关闭前等待写入                  |
+| `desktop/storage.cjs`                  | 分日 JSON 存储、负余额校验、写入恢复记录与备份                               |
+| `desktop/location.cjs`                 | 当前账本路径设置、迁移与切换                                                 |
+| `desktop/preload.cjs`                  | 只向界面暴露必要的账本 API                                                   |
+| `schemas/`                             | 公开的账本 JSON Schema                                                       |
+| `tests/`                               | 持久化、无效备份和主要交互测试                                               |
+| `demo与设计/`                          | 本机保留的早期交互 demo 和讨论约定，不上传公开仓库；正式程序不读取这里的数据 |
+| `release/`                             | 本地打包输出和版本说明；ZIP 不提交到 Git                                     |
 
 ## 本地开发
 
-开发环境需要 Windows、Node.js 24+ 和 npm。客户端使用者直接下载 Windows 发行包即可，无需配置开发环境。
+桌面开发使用 Node.js 24 和 npm。三端完整构建使用 Windows、Python 3.10+、JDK 和 Android SDK，详见[签名与构建](ANDROID.md)。
 
 ```powershell
 npm ci
@@ -29,16 +33,11 @@ npm start
 
 正常 `npm start` 会打开真实本机账本。**不要用真实账本做自动测试。** `node_modules/electron/dist/electron.exe . --smoke-test` 使用隔离临时目录和空白数据，适合打包前检查。
 
-## Windows 打包和发布
+## 三端打包和发布
 
-```powershell
-npm test
-npm run package:win
-```
+统一更新 package.json 和 lockfile 中的版本号。完成 [Android 签名配置](ANDROID.md) 后执行 `npm run release:build`，运行前端与后端测试，生成三端产物并校验内容。可分开运行 `package:win`、`package:linux`、`package:android`，最后执行 `npm run release:verify`。
 
-检查 `release/win-unpacked/拾光账本.exe` 能启动，ZIP 包含 EXE 与 `resources/app.asar`，并对 ZIP 计算 SHA-256。每个发布版维护 [CHANGELOG](CHANGELOG.md) 与 [`release/README.md`](../release/README.md)。确认没有账目数据、备份、凭据后，再打 Git tag，并把 ZIP 与 SHA-256 上传到 GitHub Release。
-
-`release/` 中的二进制被 `.gitignore` 排除，GitHub Release 是对外下载入口。不要把本机的账本目录或备份文件放到源码仓库或 Release。
+[发布规范](../release/README.md)说明发布前的手动验证。CI 在临时环境生成一次性 Android 测试签名，只检查构建，不上传产物。正式 APK 必须使用原有签名。后端部署遵循[服务说明](../server/README.md)，与客户端发版独立。
 
 ## 数据格式与限制
 

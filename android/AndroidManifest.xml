@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="cn.goesm.jpersonalcba"
+    android:versionCode="@VERSION_CODE@" android:versionName="@VERSION_NAME@">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+  <uses-permission android:name="android.permission.INTERNET" />
+  <application android:allowBackup="false" android:usesCleartextTraffic="false"
+      android:label="拾光账本" android:icon="@drawable/intj" android:largeHeap="true"
+      android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <provider android:name=".PhotoProvider" android:authorities="cn.goesm.jpersonalcba.photo"
+        android:exported="false" android:grantUriPermissions="true"/>
+    <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+        android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:exported="false"
+        android:enableOnBackInvokedCallback="false"/>
+    <!-- LAUNCHERS -->
+  </application>
+</manifest>

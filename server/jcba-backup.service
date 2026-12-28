@@ -1,0 +1,18 @@
+[Unit]
+Description=Back up encrypted ledger snapshots and device authorization
+
+[Service]
+Type=oneshot
+User=jcba
+Group=jcba
+WorkingDirectory=/opt/jcba
+ExecStart=/usr/bin/python3 -B /opt/jcba/manage.py daily
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/jcba
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=

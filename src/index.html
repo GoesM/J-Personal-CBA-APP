@@ -8,7 +8,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'"
     />
-    <title>拾光账本 · Windows</title>
+    <title>拾光账本</title>
     <link
       id="app-favicon"
       rel="icon"
@@ -18,7 +18,11 @@
     <link rel="stylesheet" href="./obligation-fold.css" />
     <link rel="stylesheet" href="./assistant-chats.css" />
     <link rel="stylesheet" href="./assistant-review.css" />
+    <link rel="stylesheet" href="./cloud.css" />
+    <link rel="stylesheet" href="./mobile.css" />
     <script defer src="./accounting.js"></script>
+    <script defer src="./ledger-schema.js"></script>
+    <script defer src="./cloud-core.js"></script>
     <script defer src="./annual-trend.js"></script>
     <script defer src="./ledger-tools.js"></script>
     <script
@@ -31,7 +35,9 @@
     <script defer src="./assistant-chats.js"></script>
     <script defer src="./assistant-review.js"></script>
     <script defer src="./assistant.js"></script>
+    <script defer src="./cloud-ui.js"></script>
     <script defer src="./app.js"></script>
+    <script defer src="./mobile.js"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -585,10 +591,120 @@
             <div>
               <div class="eyebrow">YOUR DATA</div>
               <h1>自己的账本，自己保管<span class="heading-dot">.</span></h1>
-              <p>账目只保存在这台电脑。定期导出备份，换电脑时再导入。</p>
+              <p>
+                账目默认保存在本机。连接私人云后，离线也能记账，联网后自动同步。
+              </p>
             </div>
           </div>
           <div class="settings-grid">
+            <section class="panel storage-panel" id="cloud-panel" hidden>
+              <div class="cloud-line">
+                <div>
+                  <div class="eyebrow">PRIVATE CLOUD</div>
+                  <h2>云端同步</h2>
+                </div>
+                <span id="cloud-badge">仅本机</span>
+              </div>
+              <p id="cloud-status" role="status" aria-live="polite"></p>
+              <p id="cloud-last"></p>
+              <div id="cloud-vault" hidden>
+                <p id="vault-tip"></p>
+                <label
+                  >本机解锁口令<input
+                    type="password"
+                    id="vault-pass"
+                    autocomplete="off"
+                /></label>
+                <label id="vault-again"
+                  >确认口令<input
+                    type="password"
+                    id="vault-check"
+                    autocomplete="off"
+                /></label>
+                <button type="button" id="vault-open" class="primary-button">
+                  解锁
+                </button>
+              </div>
+              <div id="cloud-off">
+                <p>
+                  连接后，账目、类别、往来、理财、分析偏好、形象和 AI
+                  对话、草稿、用量会端到端加密同步。模型密钥和本地备份留在本机。
+                </p>
+                <button id="cloud-setup" class="primary-button">
+                  连接私人云
+                </button>
+                <div id="cloud-form" hidden>
+                  <label
+                    >服务地址<input
+                      type="url"
+                      id="cloud-url"
+                      autocomplete="off"
+                      placeholder="https://example.com/cba/"
+                  /></label>
+                  <label
+                    >本设备授权码<input
+                      type="password"
+                      id="cloud-code"
+                      autocomplete="off"
+                      placeholder="从已连接设备的「添加设备」获取"
+                  /></label>
+                  <label
+                    >恢复密钥<input
+                      type="password"
+                      id="cloud-key"
+                      autocomplete="off"
+                      placeholder="已有账本请粘贴原来的 43 位密钥"
+                  /></label>
+                  <div class="cloud-actions">
+                    <button id="cloud-connect" class="primary-button">
+                      连接并预览
+                    </button>
+                    <button id="cloud-generate" class="secondary-button">
+                      为新账本生成密钥
+                    </button>
+                    <button id="cloud-cancel" class="secondary-button">
+                      取消
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div id="cloud-on" hidden>
+                <div class="cloud-actions">
+                  <button id="cloud-now" class="primary-button">
+                    立即同步
+                  </button>
+                  <button id="cloud-devices" class="secondary-button">
+                    设备管理
+                  </button>
+                  <button id="cloud-recovery" class="secondary-button">
+                    查看恢复密钥
+                  </button>
+                  <button id="cloud-disconnect" class="secondary-button">
+                    断开连接
+                  </button>
+                </div>
+                <section id="cloud-manager" hidden>
+                  <div id="cloud-list"></div>
+                  <div class="cloud-actions">
+                    <input
+                      id="cloud-name"
+                      maxlength="64"
+                      aria-label="设备名称"
+                      placeholder="设备名称，如我的手机"
+                    /><button id="cloud-add" class="primary-button">
+                      添加设备
+                    </button>
+                  </div>
+                </section>
+              </div>
+              <div id="cloud-conflicts" hidden></div>
+              <div class="cloud-update">
+                <span id="update-label">拾光账本</span
+                ><button class="secondary-button" id="check-update">
+                  检查更新
+                </button>
+              </div>
+            </section>
             <section class="panel settings-panel storage-panel">
               <div class="eyebrow">YOUR CHARACTER</div>
               <h2>选择你的 MBTI 形象</h2>
@@ -1297,7 +1413,7 @@
           </div>
           <div id="ai-usage-result"></div>
           <small
-            >统计本机应用发出的模型请求，按调用时的单价估算。DeepSeek
+            >按调用时的单价估算。已同步的设备用量会合并统计。DeepSeek
             默认按北京时间工作日高峰和空闲半价估算，法定节假日可能高估。实际扣费以服务商账单为准。</small
           >
         </section>

@@ -1,0 +1,561 @@
+/* Android only: desktop keeps its independent side panel and navigation. */
+.android {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+.android body {
+  margin: 0;
+  color: #20362b;
+}
+.android :is(button, label, summary) {
+  touch-action: manipulation;
+}
+.android .app-shell,
+.android body.ai-panel-open .app-shell {
+  display: block;
+  margin: 0;
+  min-width: 0;
+}
+.android .main {
+  min-width: 0;
+  container: ledger-main / inline-size;
+}
+.android .app-shell .sidebar {
+  position: fixed;
+  inset: auto 0 0;
+  background: #fffe;
+  border: 0;
+  border-top: 1px solid #e4e9e2;
+  height: 66px;
+  padding: 4px 7px 5px;
+  z-index: 10;
+}
+.android
+  :is(
+    .brand,
+    .sidebar-bottom,
+    #top-add,
+    .breadcrumb,
+    .nav-item[data-page="categories"],
+    #create-character-shortcut,
+    #open-data-folder,
+    #move-ledger,
+    .mobile-chat-button,
+    #ai-divider
+  ) {
+  display: none !important;
+}
+.android .nav {
+  margin: 0 auto;
+  width: 100%;
+  max-width: 520px;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+  height: 100%;
+  gap: 3px;
+}
+.android .nav .nav-item {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  background: transparent;
+  gap: 4px;
+  padding: 4px 1px;
+  border-radius: 14px;
+  color: #79877e;
+  font-size: 11px;
+  font-weight: 500;
+}
+.android .nav .nav-item.active {
+  color: #215c45;
+  font-weight: 700;
+  background: #ebf4ec;
+}
+.android .sidebar .mobile-add {
+  align-self: start;
+  justify-self: center;
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(145deg, #37795c, #214c3e);
+  color: white;
+  box-shadow: 0 4px 14px #254a3b36;
+  border: 3px solid #f9f9f5;
+  border-radius: 19px;
+  padding: 0;
+  margin-top: -10px;
+  font: 32px/1 system-ui;
+}
+.android .mobile-add:active {
+  transform: scale(0.95);
+}
+.android .topbar {
+  padding: 8px 15px;
+  min-height: 54px;
+  height: auto;
+  background: #f8f8f4;
+  border: 0;
+}
+.android .mobile-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #254a3b;
+  font-size: 16px;
+  font-weight: 750;
+}
+.android .mobile-brand img {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #edf0e8;
+}
+.android #ai-toggle {
+  padding: 8px 12px;
+  font-weight: 600;
+}
+.android .main .page {
+  padding: 12px 13px 88px;
+}
+.android .page .page-heading {
+  margin: 0 0 14px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.android .page-heading h1 {
+  font-size: 22px;
+  letter-spacing: -0.4px;
+}
+.android .page-heading .eyebrow {
+  display: none;
+}
+.android #page-ledger .date-control {
+  padding: 0;
+  gap: 0;
+}
+.android #page-ledger .date-control label {
+  display: none;
+}
+.android #ledger-month {
+  min-width: 155px;
+  padding: 7px 9px;
+  font-size: 13px;
+}
+.android .main .money-overview {
+  padding: 16px;
+  gap: 14px;
+  background: linear-gradient(116deg, #224b3a, #2c584a);
+  border-radius: 19px;
+  margin-bottom: 12px;
+}
+.android .overview-net {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+.android .overview-net strong {
+  font-size: 26px;
+  grid-column: 1/-1;
+  margin: 0;
+  letter-spacing: -0.5px;
+}
+.android .overview-net small {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 10px;
+}
+.android .money-overview dl {
+  padding: 11px 0 0;
+  border: 0;
+  border-top: 1px solid #fff3;
+  gap: 8px;
+}
+.android .money-overview dl > div {
+  gap: 2px 5px;
+  flex-wrap: wrap;
+}
+.android .money-overview :is(dt, span) {
+  font-size: 12px;
+}
+.android .money-overview dd {
+  font-size: 13px;
+}
+.android .money-overview :is(strong, dd) {
+  overflow-wrap: anywhere;
+}
+.android .panel {
+  padding: 14px;
+  min-width: 0;
+}
+.android #page-ledger .panel-head {
+  margin-bottom: 10px;
+}
+.android #page-ledger .filter-row[hidden] {
+  display: none;
+}
+.android #page-ledger .panel-head > div {
+  margin-right: auto;
+}
+.android #page-ledger .panel-head .text-button {
+  color: #42654e;
+  font-size: 12px;
+}
+.android #page-ledger .panel-head .mobile-search {
+  background: #eff4ee;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.android #page-ledger .filter-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 4px 0 12px;
+}
+.android #page-ledger .day-group:first-child {
+  margin-top: 3px;
+}
+.android #analysis-month {
+  min-width: 155px;
+}
+.android #page-analysis .analysis-tabs {
+  margin-bottom: 12px;
+}
+.android #page-analysis .page-heading p {
+  display: none;
+}
+.android #page-ledger .filter-row > * {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+.android #page-ledger .filter-row .search-wrap {
+  grid-column: 1/-1;
+}
+.android #page-ledger .filter-row :is(input, select) {
+  min-height: 36px;
+  font-size: 13px;
+}
+.android #page-ledger .ledger-list {
+  max-height: none;
+  padding: 0;
+  overscroll-behavior: auto;
+}
+.android #page-ledger .entry-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 7px;
+  margin: 6px 0;
+}
+.android .entry-swatch {
+  width: 28px;
+  height: 32px;
+  border-radius: 9px;
+}
+.android .entry-main strong {
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.android .entry-main small {
+  font-size: 11px;
+  color: #64776a;
+}
+.android .entry-main .entry-breakdown {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.android .entry-amount {
+  font-size: 13px;
+  align-self: start;
+  max-width: 110px;
+  white-space: normal;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.android .entry-row .entry-actions {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+  gap: 3px;
+  grid-column: 3;
+  margin-top: -23px;
+}
+.android .entry-row .entry-actions button {
+  padding: 5px 4px;
+  color: #39634d;
+  font-size: 12px;
+}
+.android .entry-row .entry-actions .delete-action {
+  color: #99624e;
+}
+.android .entry-row:has(.entry-amount small) .entry-actions {
+  margin-top: 0;
+}
+.android
+  .main
+  :is(.analysis-columns, .finance-grid, .category-sections, .settings-grid) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.android
+  :is(
+    .analysis-controls,
+    .project-card-top,
+    .panel-head,
+    .finance-heading-actions,
+    .project-tabs,
+    .analysis-tabs,
+    .tool-footer,
+    .settings-actions,
+    .trend-controls,
+    .flow-style-row
+  ) {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.android
+  :is(
+    .date-control,
+    .analysis-controls,
+    .field-grid,
+    .project-card,
+    .project-stats,
+    .field,
+    .storage-panel,
+    .settings-panel,
+    .review-group,
+    .settings-actions
+  ) {
+  min-width: 0;
+  max-width: 100%;
+}
+.android
+  :is(.analysis-controls, .field, .settings-panel, .special-row)
+  :is(input, select, textarea) {
+  max-width: 100%;
+  min-width: 0;
+}
+.android .finance-summary {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.android .settings-panel {
+  min-height: 0;
+}
+.android .mobile-backups {
+  padding: 20px;
+  gap: 10px;
+  overflow-y: auto;
+}
+.android .modal-backdrop {
+  padding: 0;
+  align-items: end;
+}
+.android .modal {
+  border-radius: 21px 21px 0 0;
+  padding: 18px 16px;
+  max-height: 97dvh;
+  overscroll-behavior: contain;
+}
+.android .modal :is(input, select, textarea) {
+  font-size: 15px;
+}
+.android .modal .modal-actions {
+  background: white;
+  padding: 10px 0 1px;
+}
+.android .modal .field-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.android .special-row .field-grid {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+.android #entry-modal .modal-head .eyebrow {
+  display: none;
+}
+.android .modal .close-modal {
+  min-width: 34px;
+  min-height: 34px;
+}
+.android .toast {
+  bottom: 80px;
+}
+.android body.ai-panel-open {
+  overflow: hidden;
+}
+.android body.ai-panel-open .sidebar,
+.android body.mobile-review #assistant-drawer {
+  display: none;
+}
+.android #assistant-drawer {
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  border: 0;
+}
+.android #assistant-drawer .tool-heading {
+  padding: 12px;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.android #assistant-drawer .tool-heading h2 {
+  font-size: 17px;
+  white-space: nowrap;
+}
+.android #assistant-drawer .tool-heading > div:first-child {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.android #assistant-drawer #ai-connection {
+  font-size: 10px;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.android #assistant-drawer .ai-head-actions button {
+  padding: 8px 7px;
+  min-height: 36px;
+}
+.android #assistant-drawer .assistant-body {
+  padding: 10px 12px;
+  gap: 6px;
+}
+.android #assistant-drawer .assistant-modes button {
+  padding: 8px;
+}
+.android #assistant-drawer .ai-chat-toolbar {
+  gap: 4px;
+}
+.android #assistant-drawer .ai-chat-toolbar button {
+  font-size: 12px;
+  padding: 8px 5px;
+}
+.android #assistant-drawer .mobile-review-button {
+  display: none;
+  background: #e4f0e7;
+  color: #295a40;
+}
+.android .ai-draft-open #assistant-drawer .mobile-review-button {
+  display: block;
+}
+.android .ai-draft-open #assistant-drawer .mobile-review-button.has-draft {
+  background: #26583d;
+  color: white;
+}
+.android .mobile-review #ai-workspace-tabs,
+.android .mobile-review .mobile-brand {
+  display: none;
+}
+.android .mobile-review .mobile-chat-button {
+  display: inline-flex !important;
+}
+.android .mobile-review #ai-toggle {
+  font-size: 0;
+  gap: 0;
+}
+.android .mobile-review #ai-toggle span {
+  display: none;
+}
+.android .mobile-review #ai-toggle:after {
+  content: "收起助手";
+  font-size: 13px;
+}
+.android #ai-draft-workspace #ai-review-actions {
+  flex-wrap: wrap;
+}
+.android #ai-review-count {
+  width: 100%;
+}
+.android :is(#assistant-drawer, #ai-draft-workspace) button {
+  touch-action: manipulation;
+}
+.android .ai-draft-open:not(.ai-show-ledger) .main {
+  position: fixed;
+  inset: 0;
+  background: #f6f7f2;
+}
+@media (min-height: 620px) {
+  .android .main:has(#page-ledger.active) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+  .android #page-ledger.active {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+    width: 100%;
+    padding-bottom: 76px;
+  }
+  .android #page-ledger .content-grid {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .android #page-ledger .ledger-panel {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .android #page-ledger .ledger-list {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .android #page-ledger :is(.page-heading, .panel-head, .filter-row) {
+    flex: none;
+  }
+}
+@media (max-height: 540px) {
+  .android #assistant-drawer .assistant-body {
+    overflow-y: auto;
+  }
+  .android #assistant-drawer #ai-chat:not([hidden]) {
+    min-height: 330px;
+  }
+  .android #ai-composer #assistant-drop small,
+  .android #assistant-label,
+  .android #ai-chat-title {
+    display: none;
+  }
+  .android #ai-composer {
+    gap: 4px;
+    padding-top: 4px;
+  }
+}
+@media (max-width: 359px) {
+  .android #assistant-drawer .ai-head-actions button {
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+  .android .overview-net small {
+    display: none;
+  }
+  .android .money-overview dl > div {
+    display: grid;
+    gap: 1px;
+  }
+  .android .main .money-overview {
+    gap: 8px;
+    padding: 13px;
+  }
+  .android .main .page {
+    padding-inline: 9px;
+  }
+}

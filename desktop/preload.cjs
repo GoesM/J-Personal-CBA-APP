@@ -2,6 +2,16 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const invoke = (method, value) => ipcRenderer.invoke("ledger", method, value);
 contextBridge.exposeInMainWorld("ledgerApi", {
+  platform: process.platform,
+  vaultStatus: () => invoke("vaultStatus"),
+  vaultUnlock: (pass) => invoke("vaultUnlock", pass),
+  checkUpdate: () => invoke("checkUpdate"),
+  cloudRead: (scope) => invoke("cloudRead", { scope }),
+  cloudWrite: (config, scope) => invoke("cloudWrite", { config, scope }),
+  cloudRequest: (value) => invoke("cloudRequest", value),
+  cloudAI: (scope) => invoke("cloudAI", { scope }),
+  cloudSetAI: (data, scope, expected) =>
+    invoke("cloudSetAI", { data, scope, expected }),
   openWebLink: (url) => invoke("openWebLink", url),
   aiRates: (value) => invoke("aiRates", value),
   aiInfo: (value) => invoke("aiInfo", value),
@@ -16,10 +26,10 @@ contextBridge.exposeInMainWorld("ledgerApi", {
   aiApply: (value) => invoke("aiApply", value),
   aiDiscard: (value) => invoke("aiDiscard", value),
   getAppearance: () => invoke("getAppearance"),
-  setAppearance: (type) => invoke("setAppearance", type),
+  setAppearance: (type, scope) => invoke("setAppearance", { type, scope }),
   createShortcut: () => invoke("createShortcut"),
   load: () => invoke("load"),
-  save: (state) => invoke("save", state),
+  save: (state, options) => invoke("save", { state, scope: options?.scope }),
   exportBackup: () => invoke("export"),
   importBackup: () => invoke("import"),
   info: () => invoke("info"),
