@@ -167,7 +167,7 @@
         check(stamp);
         scope = info.scope;
         currentVersion = info.version || currentVersion;
-        $("#update-label").textContent = "拾光账本 " + currentVersion;
+        $("#update-label").textContent = "J人-记账APP " + currentVersion;
         const protection = await api.vaultStatus?.();
         check(stamp);
         const setup = protection === "setup";

@@ -70,6 +70,7 @@ p {
   padding: 0 10px;
 }
 .brand-mark {
+  flex: none;
   width: 39px;
   height: 39px;
   border-radius: 12px;
@@ -83,7 +84,8 @@ p {
 }
 .brand strong {
   display: block;
-  letter-spacing: 1px;
+  white-space: nowrap;
+  letter-spacing: 0.2px;
   font-size: 16px;
 }
 .brand small {
@@ -230,6 +232,7 @@ p {
 }
 .mobile-brand {
   display: none;
+  white-space: nowrap;
 }
 .page {
   display: none;
@@ -1570,6 +1573,13 @@ p {
   transform: translate(-50%, 0);
 }
 @media (max-width: 1100px) {
+  .brand {
+    gap: 8px;
+    padding-inline: 4px;
+  }
+  .brand strong {
+    font-size: 15px;
+  }
   .app-shell {
     grid-template-columns: 200px minmax(0, 1fr);
   }

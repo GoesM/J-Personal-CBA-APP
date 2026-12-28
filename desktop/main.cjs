@@ -19,6 +19,7 @@ const {
 const { ModelService } = require("./ai-service.cjs");
 const { LedgerAgent } = require("./ledger-agent.cjs");
 const { CloudStorage, cloudRequest, checkUpdate } = require("./cloud.cjs");
+const productName = "J人-记账APP";
 let cloud, vault;
 let modelService, agent;
 const aiScope = () => [location.directory, store.manifest?.generation];
@@ -35,10 +36,15 @@ let writeQueue = Promise.resolve();
 let smokeRoot;
 if (smoke) {
   smokeRoot = require("node:fs").mkdtempSync(
-    path.join(os.tmpdir(), "shiguang-smoke-"),
+    path.join(os.tmpdir(), "jcba-smoke-"),
   );
   app.setPath("userData", smokeRoot);
 }
+// Keep the existing profile, including its device authorization, across display-name changes.
+const profileDirectory = app.getPath("userData");
+app.setName(productName);
+if (app.getPath("userData") !== profileDirectory)
+  app.setPath("userData", profileDirectory);
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else
@@ -210,7 +216,7 @@ ipcMain.handle("ledger", async (event, method, value) => {
         throw new Error("请在打包后的 Windows 应用中创建快捷方式");
       const chosen = await dialog.showSaveDialog(window, {
         title: "保存个性化启动快捷方式",
-        defaultPath: path.join(app.getPath("desktop"), "拾光账本.lnk"),
+        defaultPath: path.join(app.getPath("desktop"), productName + ".lnk"),
         filters: [{ name: "Windows 快捷方式", extensions: ["lnk"] }],
       });
       if (chosen.canceled || !chosen.filePath) return false;
@@ -221,7 +227,7 @@ ipcMain.handle("ledger", async (event, method, value) => {
           cwd: path.dirname(process.execPath),
           icon,
           iconIndex: 0,
-          description: `拾光账本 · ${appearance.type}`,
+          description: `${productName} · ${appearance.type}`,
           appUserModelId: "cn.goesm.jpersonalcba",
         })
       )
@@ -254,7 +260,7 @@ ipcMain.handle("ledger", async (event, method, value) => {
       await writeQueue;
       const chosen = await dialog.showSaveDialog(window, {
         title: "为新账本文件夹选择位置和名称",
-        defaultPath: path.join(path.dirname(store.root), "拾光账本"),
+        defaultPath: path.join(path.dirname(store.root), productName + "-数据"),
       });
       if (chosen.canceled || !chosen.filePath) return null;
       const operation = (writeQueue = writeQueue
@@ -269,7 +275,7 @@ ipcMain.handle("ledger", async (event, method, value) => {
     case "switchLedger": {
       await writeQueue;
       const chosen = await dialog.showOpenDialog(window, {
-        title: "选择已有的拾光账本文件夹",
+        title: "选择已有的账本文件夹 · " + productName,
         properties: ["openDirectory"],
       });
       if (chosen.canceled || !chosen.filePaths[0]) return null;
@@ -301,8 +307,8 @@ ipcMain.handle("ledger", async (event, method, value) => {
     case "export": {
       await writeQueue;
       const result = await dialog.showSaveDialog(window, {
-        title: "导出拾光账本备份",
-        defaultPath: `拾光账本备份-${new Date().toISOString().slice(0, 10)}.json`,
+        title: "导出账本备份 · " + productName,
+        defaultPath: `${productName}-备份-${new Date().toISOString().slice(0, 10)}.json`,
         filters: [{ name: "JSON 备份", extensions: ["json"] }],
       });
       if (result.canceled || !result.filePath) return false;
@@ -312,7 +318,7 @@ ipcMain.handle("ledger", async (event, method, value) => {
     case "import": {
       await writeQueue;
       const chosen = await dialog.showOpenDialog(window, {
-        title: "选择拾光账本备份",
+        title: "选择账本备份 · " + productName,
         properties: ["openFile"],
         filters: [{ name: "JSON 备份", extensions: ["json"] }],
       });
@@ -354,6 +360,8 @@ async function smokeCheck() {
   for (let attempt = 0; attempt < 50; attempt++) {
     const report = await window.webContents.executeJavaScript(`({
       title: document.title,
+      brand: document.querySelector('.brand strong')?.textContent,
+      mobileBrand: document.querySelector('.mobile-brand')?.textContent,
       ready: document.querySelector('#data-path')?.textContent?.includes('ledger'),
       pool: document.querySelector('#finance-pool')?.textContent,
       entries: document.querySelector('#record-count')?.textContent,
@@ -362,6 +370,9 @@ async function smokeCheck() {
     if (report.ready) {
       console.log(`SMOKE_REPORT ${JSON.stringify(report)}`);
       if (
+        [app.getName(), report.title, report.brand, report.mobileBrand].some(
+          (label) => label !== productName,
+        ) ||
         report.pool !== "¥ 0.00" ||
         report.entries !== "0" ||
         report.categories < 8
@@ -462,7 +473,7 @@ app
       height: 900,
       minWidth: 860,
       minHeight: 660,
-      title: "拾光账本",
+      title: productName,
       icon: appearance.icon(),
       show: !smoke,
       backgroundColor: "#f6f5f1",

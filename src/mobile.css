@@ -106,7 +106,7 @@
   align-items: center;
   gap: 8px;
   color: #254a3b;
-  font-size: 16px;
+  font-size: clamp(14px, 4.3vw, 16px);
   font-weight: 750;
 }
 .android .mobile-brand img {

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/GoesM/J-Personal-CBA-APP/blob/main/schemas/ledger-v2.schema.json",
-  "title": "拾光账本导出快照 v2",
+  "title": "J人-记账APP导出快照 v2",
   "type": "object",
   "required": ["schemaVersion", "categories", "entries", "finance"],
   "properties": {

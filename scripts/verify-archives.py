@@ -19,7 +19,7 @@ def safe(names):
 
 with zipfile.ZipFile(win) as z:
     safe(z.namelist())
-    require("拾光账本.exe" in z.namelist(), "Missing Windows executable")
+    require("J人-记账APP.exe" in z.namelist(), "Missing Windows executable")
     Path(dest, "win.asar").write_bytes(z.read("resources/app.asar"))
     require(z.testzip() is None, "Invalid Windows archive")
 

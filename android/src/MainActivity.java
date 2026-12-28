@@ -134,7 +134,7 @@ public final class MainActivity extends Activity {
         try {
             Intent intent = new Intent(save ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType(save ? "application/json" : "*/*");
-            if (save) intent.putExtra(Intent.EXTRA_TITLE,"拾光账本-" + java.time.LocalDate.now() + ".json");
+            if (save) intent.putExtra(Intent.EXTRA_TITLE,"J人-记账APP-" + java.time.LocalDate.now() + ".json");
             startActivityForResult(intent,save ? EXPORT : IMPORT);
         } catch (Exception e) {documentId = null; error(id,"无法打开文件选择器");}
     }

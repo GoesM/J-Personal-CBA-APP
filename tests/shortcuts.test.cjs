@@ -17,13 +17,13 @@ test("同步递归发现的快捷方式及自定义位置，仅修改精确目�
     ])
       await fs.writeFile(path.join(root, name), "");
     const writes = [];
-    const target = "C:\\Ledger\\拾光账本.exe";
+    const target = "C:\\Ledger\\J人-记账APP.exe";
     const shell = {
       readShortcutLink(file) {
         if (file.endsWith("broken.lnk")) throw new Error("corrupt");
         return {
           target: file.endsWith("other.lnk")
-            ? "C:\\Other\\拾光账本.exe"
+            ? "C:\\Other\\J人-记账APP.exe"
             : target.toUpperCase(),
           icon: "old.ico",
           args: "--keep",

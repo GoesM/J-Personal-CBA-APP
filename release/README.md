@@ -6,7 +6,7 @@
 
 | 产物                                     | 使用方式                                                                           |
 | ---------------------------------------- | ---------------------------------------------------------------------------------- |
-| `J-Personal-CBA-版本号-win-x64.zip`      | 完整解压，运行拾光账本.exe                                                         |
+| `J-Personal-CBA-版本号-win-x64.zip`      | 完整解压后运行 `J人-记账APP.exe`                                                  |
 | `J-Personal-CBA-版本号-linux-x64.tar.gz` | 解压后运行 `./j-personal-cba`                                                      |
 | `J-Personal-CBA-版本号-Android.apk`      | 使用正式签名 APK 覆盖安装                                                          |
 | `SHA256SUMS.txt`                         | 在同一目录执行 `sha256sum -c SHA256SUMS.txt`，或用 PowerShell 的 Get-FileHash 核对 |

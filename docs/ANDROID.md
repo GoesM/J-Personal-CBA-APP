@@ -1,8 +1,10 @@
-# 拾光账本 Android 版
+# J人-记账APP Android 版
 
 ## 安装与使用
 
-从同一版 GitHub Release 下载 `J-Personal-CBA-版本号-Android.apk`。支持 Android 8.0 起的手机，需要较新的 Android System WebView（建议 113 或更高）。若系统 WebView 很旧，请先更新它。以后更新时用同一签名的 APK 覆盖安装，无需卸载。
+从 GitHub Release 下载 `J-Personal-CBA-版本号-Android.apk`。安装后，在手机桌面或应用列表中打开「J人-记账APP」。更新时用同一签名的 APK 覆盖安装，无需卸载。
+
+手机需运行 Android 8.0 或更高版本，建议将 Android System WebView 更新至 113 或更高版本。
 
 - 底部「＋」记一笔，明细页的「查找与筛选」可按内容、类别和收支方向筛选。明细、分析、理财和「我的」从底栏切换。
 - 在「我的 → 类别与配色」管理类别、固定类型的颜色及标记。选择 MBTI 形象会同时切换应用启动图标。部分桌面需要刷新或重新拖出快捷方式。

@@ -1,8 +1,6 @@
 <div align="center">
 
-# 拾光账本
-
-<sub>SHIGUANG LEDGER</sub>
+# J人-记账APP
 
 **把自己的消费、替人垫的钱和理财收益，记清楚。**
 
@@ -15,7 +13,7 @@
 </div>
 
 > [!TIP]
-> Windows 解压 ZIP 并启动 `拾光账本.exe`，Linux x64 解压 tar.gz 并运行 `./j-personal-cba`，Android 安装签名 APK。首次启动可直接在本机记账。
+> Windows 用户完整解压 ZIP 后，双击 `J人-记账APP.exe`。Linux x64 用户解压 tar.gz 后，在解压目录运行 `./j-personal-cba`。Android 用户安装签名 APK。首次打开即可在本机记账。
 
 ## 换一台设备，继续记账
 

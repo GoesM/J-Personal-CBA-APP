@@ -510,7 +510,7 @@
     show(panel);
     paintProposal();
     if (!api?.aiInfo) {
-      status("请在安装版拾光账本中连接模型服务。");
+      status("请在「J人-记账APP」客户端中连接模型服务。");
       return;
     }
     const version = bookVersion;

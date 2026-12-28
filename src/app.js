@@ -1,4 +1,4 @@
-/* 拾光账本 Windows 初版：界面逻辑。持久化由受限 Electron 桥接完成。 */
+/* J人-记账APP 共用界面。桌面和 Android 通过各自的本机接口保存账本。 */
 (() => {
   "use strict";
   const Accounting = window.LedgerAccounting;

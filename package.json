@@ -2,7 +2,7 @@
   "name": "j-personal-cba-app",
   "version": "1.0.0",
   "private": true,
-  "description": "拾光账本 · 支持离线记账、理财管理与私人云同步",
+  "description": "J人-记账APP · 支持离线记账、理财管理与私人云同步",
   "author": "GoesM",
   "main": "desktop/main.cjs",
   "scripts": {
@@ -23,7 +23,7 @@
   },
   "build": {
     "appId": "cn.goesm.jpersonalcba",
-    "productName": "拾光账本",
+    "productName": "J人-记账APP",
     "artifactName": "J-Personal-CBA-${version}-win-${arch}.${ext}",
     "npmRebuild": false,
     "directories": {
