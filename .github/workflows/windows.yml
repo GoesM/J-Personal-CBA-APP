@@ -27,6 +27,9 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: android-actions/setup-android@v3
+        with:
+          # The legacy "tools" package is absent from the Android SDK repository.
+          packages: platform-tools
       - run: sdkmanager "platforms;android-36.1" "build-tools;36.1.0"
       - run: npm ci
       - run: npm test
