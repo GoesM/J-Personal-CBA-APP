@@ -99,6 +99,10 @@ final class Transport {
             }
             int status = con.getResponseCode();
             if (status >= 300 && status < 400) throw new IOException("请求被重定向，请检查服务地址");
+            // The shared cloud client handles status codes. Proxy error pages
+            // need not contain JSON and must not mask the actual HTTP error.
+            if (cloud && status >= 400)
+                return new JSONObject().put("status",status).put("data",new JSONObject());
             String body = read(status >= 400 ? con.getErrorStream() : con.getInputStream(),
                 update ? 2*MiB : cloud ? 40*MiB : 8*MiB);
             if (update) {
@@ -115,7 +119,11 @@ final class Transport {
             catch (JSONException e) {throw new IOException("同步响应格式错误，HTTP " + status);}
         } catch (SSLException e) {
             throw new IOException("HTTPS 证书校验失败，请核对服务证书、指纹和设备时间");
-        } catch (UnknownHostException | ConnectException | SocketTimeoutException e) {
+        } catch (UnknownHostException e) {
+            throw new IOException("无法解析服务地址，请检查域名和网络连接");
+        } catch (SocketTimeoutException e) {
+            throw new IOException("连接或读取服务超时，请检查网络后重试");
+        } catch (ConnectException e) {
             throw new IOException("暂时无法连接服务，请检查网络后重试");
         } finally {con.disconnect();}
     }

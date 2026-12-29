@@ -19,20 +19,46 @@
       .replaceAll("/", "_")
       .slice(0, -1);
   }
+  function fieldError(field, message) {
+    return Object.assign(Error(message), { field });
+  }
   function parse(url, code, key) {
     url = url.trim().replace(/\/+$/, "") + "/";
-    if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?\/(?:[\w~-]+\/)*$/i.test(url))
-      throw Error("请填写 HTTPS 账本服务地址");
-    const match = /^cba1\.(ca|[a-f0-9]{64})\.([\w-]{43})$/.exec(code.trim());
-    if (!match) throw Error("请填写完整的设备授权码");
-    if (!/^[\w-]{43}$/.test(key.trim()))
-      throw Error("恢复密钥应为 43 位，请完整粘贴或为新账本生成密钥");
-    return {
-      url: new URL(url).href,
-      pin: match[1],
-      token: match[2],
-      key: key.trim(),
-    };
+    try {
+      if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?\/(?:[\w~-]+\/)*$/i.test(url))
+        throw Error();
+      url = new URL(url).href;
+    } catch {
+      throw fieldError(
+        "url",
+        "请完整粘贴 HTTPS 服务地址，包括末尾的账本路径。",
+      );
+    }
+    // Messaging apps sometimes insert wrapping spaces into long opaque strings.
+    const compact = (s) => s.replace(/[\s\u200b-\u200d\u2060]/g, "");
+    const match = /^cba1\.(ca|[a-f0-9]{64})\.([\w-]{43})$/.exec(compact(code));
+    if (!match)
+      throw fieldError(
+        "code",
+        "请填写完整的设备授权码。请从已连接设备的「添加设备」复制以 cba1. 开头的整段内容。",
+      );
+    key = compact(key);
+    if (!/^[\w-]{43}$/.test(key))
+      throw fieldError(
+        "key",
+        "恢复密钥应为 43 位。已有账本请从原设备的「查看恢复密钥」复制原密钥。",
+      );
+    return { url, pin: match[1], token: match[2], key };
+  }
+  function checkSupport() {
+    if (
+      !globalThis.crypto?.subtle ||
+      typeof CompressionStream !== "function" ||
+      typeof DecompressionStream !== "function"
+    )
+      throw Error(
+        "当前环境不支持账本加密或解压。安卓请更新 Android System WebView 后重试。",
+      );
   }
   async function aes(value) {
     const raw = bytes(value.replaceAll("-", "+").replaceAll("_", "/") + "=");
@@ -56,6 +82,7 @@
     };
   }
   async function seal(value, key, bookId, revision) {
+    checkSupport();
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const input = enc.encode(JSON.stringify(value));
     if (input.length > 100 * 1024 * 1024)
@@ -76,6 +103,7 @@
     return base64(payload);
   }
   async function open(blob, key, bookId, revision) {
+    checkSupport();
     let gzip;
     try {
       const payload = bytes(blob);
@@ -85,7 +113,10 @@
         payload.slice(12),
       );
     } catch {
-      throw Error("无法解密，请核对恢复密钥、账本和版本。未覆盖本机数据。");
+      throw fieldError(
+        "key",
+        "无法解密。请核对账本和原设备的恢复密钥，勿为已有账本生成新密钥。本机数据未覆盖。",
+      );
     }
     const reader = new Blob([gzip])
       .stream()
@@ -296,7 +327,15 @@
       body,
     });
     if (status === 401 || status === 403)
-      throw Error("设备未获授权或已撤销，请重新配对");
+      throw fieldError(
+        "code",
+        "设备未获授权或已撤销。请在已连接设备的「设备管理」中重新添加本设备，使用新授权码。",
+      );
+    if (status === 404)
+      throw fieldError(
+        "url",
+        "找不到同步服务（HTTP 404）。请核对服务地址是否包含完整的账本路径。",
+      );
     if (status === 409 && path === "devices")
       throw Error("设备数量已达上限，请先撤销旧设备");
     if (status === 409) throw Error("另一台设备刚刚完成同步，稍后将自动重试");
@@ -351,6 +390,7 @@
   }
   return {
     parse,
+    checkSupport,
     newKey,
     seal,
     open,

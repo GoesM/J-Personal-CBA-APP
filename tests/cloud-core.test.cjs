@@ -106,7 +106,7 @@ test("轮询只接受版本信息，额外的未认证内容不可改写本地�
   assert.equal(read.blob, cfg.blob);
 });
 
-test("新设备收到真实界面的首次确认后下载，随后新增账目必须再次上传", async (t) => {
+async function pairingScreen(t, platform = "win32") {
   const source = (name) =>
     fs.readFileSync(path.join(__dirname, "../src", name), "utf8");
   const dom = new JSDOM(source("index.html"), {
@@ -117,6 +117,7 @@ test("新设备收到真实界面的首次确认后下载，随后新增账目�
   const w = dom.window,
     $ = (s) => w.document.querySelector(s);
   w.scrollTo = () => {};
+  w.HTMLElement.prototype.scrollIntoView = () => {};
   w.structuredClone = structuredClone;
   w.LedgerCloud = cloud;
   w.LedgerSchema = schema;
@@ -141,7 +142,7 @@ test("新设备收到真实界面的首次确认后下载，随后新增账目�
     blob: await cloud.seal(remote, cfg.key, bookId, 1),
   };
   w.ledgerApi = {
-    platform: "win32",
+    platform,
     onBeforeClose: () => {},
     closeReady: () => {},
     info: async () => ({
@@ -180,20 +181,50 @@ test("新设备收到真实界面的首次确认后下载，随后新增账目�
   }
   w.eval(source("cloud-ui.js"));
   w.eval(source("app.js"));
+  if (platform === "android")
+    w.document.documentElement.classList.add("android");
   await until(() => $("#cloud-setup").onclick && db);
+  $('[data-page="settings"]').click();
   $("#cloud-setup").click();
-  $("#cloud-url").value = cfg.url;
-  $("#cloud-code").value = "cba1.ca." + cfg.token;
-  $("#cloud-key").value = cfg.key;
+  function fill(field, value) {
+    const input = $("#cloud-" + field);
+    input.value = value;
+    input.dispatchEvent(new w.Event("input", { bubbles: true }));
+  }
+  fill("url", cfg.url);
+  fill("code", "cba1.ca." + cfg.token);
+  fill("key", cfg.key);
+  return {
+    w,
+    $,
+    cfg,
+    server,
+    remote,
+    fill,
+    until,
+    get db() {
+      return db;
+    },
+    get pairing() {
+      return pairing;
+    },
+    get chat() {
+      return chat;
+    },
+  };
+}
+
+test("新设备收到真实界面的首次确认后下载，随后新增账目必须再次上传", async (t) => {
+  const screen = await pairingScreen(t);
+  const { $, w, cfg, remote, server, until } = screen;
   $("#cloud-connect").click();
   await until(() => $("#cloud-accept"));
-  assert.equal(db.entries.length, 0);
-  assert.equal(pairing, undefined);
+  assert.equal(screen.db.entries.length, 0);
+  assert.equal(screen.pairing, undefined);
   $("#cloud-accept").click();
-  await until(() => !$("#cloud-panel").inert);
-  assert.equal(pairing?.revision, 1, $("#cloud-status").textContent);
-  assert.deepEqual(db.entries, remote.state.entries);
-  assert.deepEqual(chat.chats, remote.chats);
+  await until(() => screen.pairing?.revision === 1 && !$("#cloud-panel").inert);
+  assert.deepEqual(screen.db.entries, remote.state.entries);
+  assert.deepEqual(screen.chat.chats, remote.chats);
   $("#top-add").click();
   $("#entry-amount").value = "13.25";
   $("#entry-description").value = "同步后新增";
@@ -202,20 +233,186 @@ test("新设备收到真实界面的首次确认后下载，随后新增账目�
   );
   await until(
     () =>
-      db.entries.length === 2 && $("#entry-modal").classList.contains("hidden"),
+      screen.db.entries.length === 2 &&
+      $("#entry-modal").classList.contains("hidden"),
   );
   $("#cloud-now").click();
   await until(() => !$("#cloud-panel").inert);
   assert.equal(server.revision, 2, $("#cloud-status").textContent);
   const next = await cloud.open(server.blob, cfg.key, bookId, 2);
-  assert.deepEqual(next.state.entries, db.entries);
+  assert.deepEqual(next.state.entries, screen.db.entries);
   $("#cloud-disconnect").click();
   await until(() => $("#cloud-accept"));
   $("#cloud-accept").click();
   await until(() => !$("#cloud-panel").inert);
-  assert.equal(pairing, null);
-  assert.deepEqual(next.state.entries, db.entries);
+  assert.equal(screen.pairing, null);
+  assert.deepEqual(next.state.entries, screen.db.entries);
   assert.equal(server.revision, 2);
+});
+
+test("手机配对在表单内标出错误字段，不回显凭据，无效输入不发请求", async (t) => {
+  const screen = await pairingScreen(t, "android");
+  const { w, $, cfg, fill, until } = screen;
+  const feedback = $("#cloud-form #cloud-feedback");
+  assert.ok(feedback?.hidden);
+  const requests = t.mock.method(w.ledgerApi, "cloudRequest");
+  for (const [field, bad] of [
+    ["url", "http://invalid.example.org/private-path"],
+    ["code", "bad-device-credential"],
+    ["key", "bad-recovery-secret"],
+  ]) {
+    const input = $("#cloud-" + field);
+    const valid = input.value;
+    fill(field, bad);
+    $("#cloud-connect").click();
+    await until(
+      () =>
+        input.getAttribute("aria-invalid") === "true" &&
+        !$("#cloud-connect").disabled,
+    );
+    assert.equal(feedback.hidden, false);
+    assert.ok(feedback.textContent.trim());
+    const visible = feedback.textContent + $("#cloud-status").textContent;
+    for (const secret of [bad, cfg.key, cfg.token])
+      assert.ok(!visible.includes(secret));
+    fill(field, valid);
+    assert.equal(feedback.hidden, true);
+    assert.notEqual(input.getAttribute("aria-invalid"), "true");
+  }
+  assert.equal(requests.mock.callCount(), 0);
+  assert.equal(screen.pairing, undefined);
+});
+
+test("手机配对提示未授权和密钥错误，清理粘贴的空格与零宽字符，重试后先预览再写入", async (t) => {
+  const screen = await pairingScreen(t, "android");
+  const { w, $, cfg, fill, until } = screen;
+  const feedback = $("#cloud-feedback"),
+    connect = $("#cloud-connect");
+  const request = t.mock.method(w.ledgerApi, "cloudRequest");
+  request.mock.mockImplementationOnce(async () => ({
+    status: 401,
+    data: { error: "unauthorized" },
+  }));
+  connect.click();
+  await until(
+    () => !connect.disabled && /授权|撤销|设备码/.test(feedback.textContent),
+  );
+  assert.equal(feedback.hidden, false);
+  assert.equal($("#cloud-code").getAttribute("aria-invalid"), "true");
+  assert.equal($("#cloud-accept"), null);
+  const other = cloud.newKey();
+  fill("key", other);
+  connect.click();
+  await until(
+    () => !connect.disabled && /解密|恢复密钥/.test(feedback.textContent),
+  );
+  assert.equal(feedback.hidden, false);
+  assert.equal($("#cloud-key").getAttribute("aria-invalid"), "true");
+  assert.equal($("#cloud-accept"), null);
+  for (const secret of [other, cfg.key, cfg.token])
+    assert.ok(!feedback.textContent.includes(secret));
+  const pasted = (value) => value.slice(0, 16) + " \u200b " + value.slice(16);
+  fill("code", pasted("cba1.ca." + cfg.token));
+  fill("key", pasted(cfg.key));
+  connect.click();
+  await until(() => $("#cloud-accept"));
+  assert.equal(request.mock.callCount(), 3);
+  for (const {
+    arguments: [sent],
+  } of request.mock.calls) {
+    assert.equal(sent.method, "GET");
+    assert.equal(sent.token, cfg.token);
+    assert.equal(sent.key, undefined);
+  }
+  assert.equal(screen.pairing, undefined);
+  assert.equal(screen.db.entries.length, 0);
+});
+
+test("手机配对即使只收到空错误也标明失败阶段，地址出错可修正并重新预览", async (t) => {
+  const screen = await pairingScreen(t, "android");
+  const { w, $, until } = screen;
+  const feedback = $("#cloud-feedback");
+  const request = t.mock.method(w.ledgerApi, "cloudRequest");
+  t.mock
+    .method(w.ledgerApi, "cloudAI")
+    .mock.mockImplementationOnce(async () => {
+      throw Error();
+    });
+  $("#cloud-connect").click();
+  await until(() => feedback.dataset.state === "error");
+  assert.match(feedback.textContent, /读取本机账本失败/);
+  assert.equal(request.mock.callCount(), 0);
+  request.mock.mockImplementationOnce(async () => {
+    throw Error("");
+  });
+  $("#cloud-connect").click();
+  await until(() => !$("#cloud-connect").disabled);
+  assert.match(feedback.textContent, /连接云端失败/);
+  request.mock.mockImplementationOnce(async () => ({ status: 404, data: {} }));
+  $("#cloud-connect").click();
+  await until(() => !$("#cloud-connect").disabled);
+  assert.match(feedback.textContent, /404/);
+  assert.equal($("#cloud-url").getAttribute("aria-invalid"), "true");
+  assert.equal($("#cloud-accept"), null);
+  $("#cloud-connect").click();
+  await until(() => $("#cloud-accept"));
+  $("dialog.cloud-dialog .secondary-button").click();
+  await until(() => !$("#cloud-panel").inert);
+  assert.match(feedback.textContent, /已取消/);
+  assert.equal(screen.pairing, undefined);
+  assert.equal(screen.db.entries.length, 0);
+});
+
+test("手机配对可取消慢请求，30 秒超时可重试，迟到响应不能弹出确认或写入", async (t) => {
+  const screen = await pairingScreen(t, "android");
+  const { w, $, until } = screen;
+  const connect = $("#cloud-connect"),
+    cancel = $("#cloud-cancel");
+  const feedback = $("#cloud-feedback");
+  const request = t.mock.method(w.ledgerApi, "cloudRequest");
+  const schedule = w.setTimeout.bind(w);
+  let expire;
+  t.mock.method(w, "setTimeout", (fn, ms, ...args) => {
+    if (ms !== 30000) return schedule(fn, ms, ...args);
+    expire = () => fn(...args);
+    return -1;
+  });
+  const inputs = () =>
+    ["url", "code", "key"].map((name) => $("#cloud-" + name).value);
+  const initial = inputs();
+  for (const [i, cause] of ["取消", "超时"].entries()) {
+    expire = undefined;
+    const waiting = Promise.withResolvers();
+    request.mock.mockImplementationOnce(() => waiting.promise);
+    connect.click();
+    await until(() => request.mock.callCount() === i + 1);
+    assert.equal(connect.disabled, true);
+    assert.equal(cancel.disabled, false);
+    assert.ok(!cancel.closest("[inert]") && !$("#cloud-panel").inert);
+    assert.ok(!feedback.hidden && feedback.textContent.trim());
+    if (cause === "取消") cancel.click();
+    else {
+      assert.equal(typeof expire, "function");
+      expire();
+    }
+    await until(() => !connect.disabled);
+    if (cause === "超时") assert.match(feedback.textContent, /超时|30 秒/);
+    assert.equal($("#cloud-form").hidden, false);
+    assert.deepEqual(inputs(), initial);
+    const stopped = feedback.textContent;
+    // An empty ledger needs no decryption. All late continuations run as
+    // microtasks before the next event loop turn, with no timing assumptions.
+    waiting.resolve({ status: 200, data: { bookId, revision: 0, blob: null } });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(feedback.textContent, stopped);
+    assert.equal($("#cloud-accept"), null);
+    assert.equal(screen.pairing, undefined);
+    assert.equal(screen.db.entries.length, 0);
+  }
+  connect.click();
+  await until(() => $("#cloud-accept"));
+  assert.equal(screen.pairing, undefined);
+  assert.equal(request.mock.callCount(), 3);
 });
 
 test("配对校验 HTTPS、指纹、设备码与独立恢复密钥", () => {

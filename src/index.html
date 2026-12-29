@@ -638,6 +638,8 @@
                     >服务地址<input
                       type="url"
                       id="cloud-url"
+                      autocapitalize="none"
+                      spellcheck="false"
                       autocomplete="off"
                       placeholder="https://example.com/cba/"
                   /></label>
@@ -645,6 +647,8 @@
                     >本设备授权码<input
                       type="password"
                       id="cloud-code"
+                      autocapitalize="none"
+                      spellcheck="false"
                       autocomplete="off"
                       placeholder="从已连接设备的「添加设备」获取"
                   /></label>
@@ -652,9 +656,17 @@
                     >恢复密钥<input
                       type="password"
                       id="cloud-key"
+                      autocapitalize="none"
+                      spellcheck="false"
                       autocomplete="off"
                       placeholder="已有账本请粘贴原来的 43 位密钥"
                   /></label>
+                  <div
+                    id="cloud-feedback"
+                    role="status"
+                    aria-atomic="true"
+                    hidden
+                  ></div>
                   <div class="cloud-actions">
                     <button id="cloud-connect" class="primary-button">
                       连接并预览

@@ -79,6 +79,11 @@
       shortcut.nextElementSibling.hidden = true;
     }
     const note = $(".privacy-note");
+    const form = $("#cloud-form"),
+      feedback = $("#cloud-feedback"),
+      connect = $("#cloud-connect"),
+      cancel = $("#cloud-cancel");
+    let stopPreview = null;
     let cfg = null,
       scope,
       base = null,
@@ -90,13 +95,37 @@
       blocked = false;
     let currentVersion = api.version || "";
     const errors = (e) =>
-      String(e?.message || e).replace(
+      String(e?.message ?? e ?? "").replace(
         /^Error invoking remote method '[^']+': Error: /,
         "",
       );
-    function status(badge, detail) {
+    function showFeedback(title, detail, state, field) {
+      feedback.hidden = !title;
+      feedback.replaceChildren();
+      for (const input of form.querySelectorAll("input")) {
+        input.removeAttribute("aria-invalid");
+        input.removeAttribute("aria-describedby");
+        if (field && input.id === "cloud-" + field) {
+          input.setAttribute("aria-invalid", "true");
+          input.setAttribute("aria-describedby", feedback.id);
+        }
+      }
+      if (!title) return;
+      feedback.dataset.state = state;
+      if (detail) feedback.append(el("strong", title), detail);
+      else feedback.textContent = title;
+      if (api.platform === "android" || state === "error")
+        feedback.scrollIntoView?.({ block: "center" });
+    }
+    function status(badge, detail, field) {
+      const failed = ["连接未完成", "等待重试", "读取失败"].includes(badge);
       $("#cloud-badge").textContent = badge;
+      $("#cloud-badge").dataset.state = failed ? "error" : "normal";
       $("#cloud-status").textContent = detail;
+      if (!form.hidden && !cfg && badge !== "仅本机") {
+        showFeedback(badge, detail, failed ? "error" : "info", field);
+        if (failed) connect.textContent = "重新连接并预览";
+      }
       $("#cloud-last").textContent = cfg?.lastSync
         ? "上次同步 " +
           new Date(cfg.lastSync).toLocaleString() +
@@ -111,7 +140,9 @@
       note.textContent = cfg ? "云同步 · " + badge : "账本保存在本机";
     }
     function clearForm() {
-      $("#cloud-form").hidden = true;
+      form.hidden = true;
+      showFeedback();
+      connect.textContent = "连接并预览";
       $("#cloud-setup").hidden = false;
       for (const id of ["#cloud-code", "#cloud-key", "#cloud-name"])
         $(id).value = "";
@@ -142,7 +173,16 @@
       try {
         await fn();
       } catch (e) {
-        if (stamp === epoch) status(cfg ? "等待重试" : "连接未完成", errors(e));
+        if (stamp === epoch) {
+          if (e === stopped)
+            status("已停止预览", "未写入账本。可检查输入后重新连接。");
+          else
+            status(
+              cfg ? "等待重试" : "连接未完成",
+              errors(e).trim() || "未能完成同步，请检查网络和服务地址后重试。",
+              e?.field,
+            );
+        }
       } finally {
         busy = false;
         panel.inert = false;
@@ -153,6 +193,7 @@
       }
     }
     async function start() {
+      stopPreview?.();
       const stamp = ++epoch;
       clearTimeout(timer);
       clearConflict();
@@ -205,6 +246,65 @@
         api.cloudAI(localScope),
       ]);
       return core.validate({ version: 1, state, appearance, ...chat });
+    }
+    const stopped = new Error("已停止预览");
+    // Only race read-only work. A cancelled or late reply must never open a
+    // confirmation dialog, save credentials, publish data or affect a retry.
+    async function preview(pair, stamp) {
+      let timeout,
+        active = true,
+        stage = "读取本机账本";
+      const interrupted = new Promise((_, reject) => {
+        stopPreview = () => reject(stopped);
+        timeout = setTimeout(
+          () => reject(Error(stage + "超时（30 秒）。请稍后重试。")),
+          30000,
+        );
+      });
+      const inputs = form.querySelectorAll(
+        "input, #cloud-connect, #cloud-generate",
+      );
+      for (const control of inputs) control.disabled = true;
+      connect.textContent = "正在连接…";
+      cancel.textContent = "停止预览";
+      panel.inert = false;
+      async function read() {
+        status("准备预览", "正在读取本机账本…");
+        const local = await snapshot();
+        if (!active) throw stopped;
+        check(stamp);
+        stage = "连接云端";
+        status("正在连接", "正在验证设备授权并读取云端账本…");
+        const remote = await core.remoteState(
+          async (request) => {
+            const response = await api.cloudRequest(request);
+            if (!active) throw stopped;
+            check(stamp);
+            if (response.data?.blob) {
+              stage = "解密和核对账本";
+              status("正在预览", "正在本机解密并核对账本…");
+            }
+            return response;
+          },
+          pair,
+          null,
+        );
+        return { local, remote };
+      }
+      try {
+        return await Promise.race([read(), interrupted]);
+      } catch (e) {
+        if (e === stopped || /[\u4e00-\u9fff]/.test(errors(e))) throw e;
+        throw Error(stage + "失败。请重试，若仍失败请检查应用与系统组件版本。");
+      } finally {
+        active = false;
+        clearTimeout(timeout);
+        stopPreview = null;
+        panel.inert = true;
+        for (const control of inputs) control.disabled = false;
+        connect.textContent = "连接并预览";
+        cancel.textContent = "取消";
+      }
     }
     function renderConflict(result, local, remote, pair, choices) {
       blocked = true;
@@ -267,11 +367,17 @@
         settings = pair || cfg;
       if (!settings) return;
       const old = pair ? null : base;
-      const local = await snapshot();
-      check(stamp);
-      pending = old ? core.reconcile(old, local, old).pending : 0;
-      status("同步中", "正在检查云端版本…");
-      const remote = await core.remoteState(api.cloudRequest, settings, old);
+      let local, remote;
+      if (pair && !resolution) {
+        ({ local, remote } = await preview(pair, stamp));
+        pending = 0;
+      } else {
+        local = await snapshot();
+        check(stamp);
+        pending = old ? core.reconcile(old, local, old).pending : 0;
+        status("同步中", "正在检查云端版本…");
+        remote = await core.remoteState(api.cloudRequest, settings, old);
+      }
       check(stamp);
       let next = local;
       let choices = new Map();
@@ -311,11 +417,14 @@
           : "云端为空。本机有 " +
             summary(local) +
             "，将加密后上传。请先妥善保存恢复密钥，遗失后服务器无法找回。";
-        if (!(await confirmAction("首次同步", desc, "确认连接"))) {
-          status("仅本机", "已取消，未写入云端。");
+        status("预览完成", "请核对两端记录，确认后才会同步。");
+        const accepted = await confirmAction("首次同步", desc, "确认连接");
+        check(stamp);
+        if (!accepted) {
+          status("已取消连接", "未写入账本，可修改后重新预览。");
           return;
         }
-        check(stamp);
+        status("同步中", "正在核对并保存连接…");
       }
       if (remote.data) {
         if (!old && untouched) next = remote.data;
@@ -448,11 +557,12 @@
         await start();
       });
     $("#cloud-setup").onclick = () => {
-      $("#cloud-form").hidden = false;
+      form.hidden = false;
       $("#cloud-setup").hidden = true;
       $("#cloud-url").focus();
     };
-    $("#cloud-cancel").onclick = () => {
+    cancel.onclick = () => {
+      if (stopPreview) return stopPreview();
       clearForm();
       clearConflict();
       status("仅本机", "尚未启用联网同步。");
@@ -466,19 +576,29 @@
           "我已保存",
           [["恢复密钥", key]],
         )
-      )
+      ) {
         $("#cloud-key").value = key;
+        form.oninput();
+      }
     };
-    $("#cloud-connect").onclick = () =>
+    form.oninput = () => {
+      if (!busy && !feedback.hidden) {
+        showFeedback();
+        connect.textContent = "连接并预览";
+        status("仅本机", "尚未启用联网同步。");
+      }
+    };
+    connect.onclick = () =>
       run(() => {
         clearConflict();
-        return sync(
-          core.parse(
-            $("#cloud-url").value,
-            $("#cloud-code").value,
-            $("#cloud-key").value,
-          ),
+        document.activeElement?.blur();
+        const pair = core.parse(
+          $("#cloud-url").value,
+          $("#cloud-code").value,
+          $("#cloud-key").value,
         );
+        core.checkSupport();
+        return sync(pair);
       });
     $("#cloud-now").onclick = () => run(() => sync());
     $("#cloud-devices").onclick = () =>
